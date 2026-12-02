@@ -181,6 +181,7 @@ server refuses):
 | `dismissSuggestion(projectId, suggestionId)` → `Promise<boolean>` | Removes it from the inbox. |
 | `addToToday(entry)`, `removeFromToday(entry)` → `Promise<boolean>` | Put a root on Today's Work or take it off. `entry` is `{kind: "project" \| "learning", id, item?}`; without `item` it is the whole project or path. Optimistic; quick successive calls are sent as one list. |
 | `setTodayEntries(entries, confirmDay = true)` → `Promise<boolean>` | Replace the list. By default it also confirms the list for the viewer's current day (the new-day review and "clear" use this). Refused locally (resolves `false` with an error) while Today's Work is turned off. |
+| `setCalendarDefault(on)`, `setCalendarEntry(id, on)` → `Promise<boolean>` | The "Save to calendar" default and one entry's "Add to calendar" switch. Optimistic; offer them only when `snapshot.calendar` is present (an entry's switch only when `entries[id]` exists). Pending keys `calendarDefault`, `calendarEntry(id)`. |
 | `setTodayEnabled(on)` → `Promise<boolean>` | Turn Today's Work on or off for every device (`POST /api/today/enabled`). Optimistic; the list is kept while it is off; a value changed again during a save is sent after it, and nothing is sent when it ends where it started. Pending key `today-enabled`. |
 
 ### Pending keys

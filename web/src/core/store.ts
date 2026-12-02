@@ -25,7 +25,9 @@ import {
   suggestionUrls,
   todayBody,
   todayEnabledUrl,
+  calendarUrls,
   todayUrl,
+  type CalendarProperties,
   type SnapshotData,
   type SyncStatus,
   type WorkbenchApi,
@@ -175,6 +177,12 @@ export const pendingKeys = {
   today: "today",
   /** A save of the Today's Work on/off switch is in flight. */
   todayEnabled: "today-enabled",
+  /** A save of the "Save to calendar" default is in flight. */
+  calendarDefault: "calendar-default",
+  /** A save of one project's or learning path's "Add to calendar" switch. */
+  calendarEntry: (id: string) => `calendar-entry:${id}`,
+  /** A save of one entry's calendar Properties. */
+  calendarProperties: (id: string) => `calendar-properties:${id}`,
 };
 
 // Text-field shapes accepted by the fields endpoints. "" removes an optional field; name can't be "".
@@ -628,6 +636,12 @@ export interface WorkbenchActions {
    * is kept while it is off. Resolves true on success or when nothing changed.
    */
   setTodayEnabled: (on: boolean) => Promise<boolean>;
+  /** Set the "Save to calendar" default for new entries (optimistic). */
+  setCalendarDefault: (on: boolean) => Promise<boolean>;
+  /** Add a project or learning path to the calendar, or take it off (optimistic). */
+  setCalendarEntry: (id: string, on: boolean) => Promise<boolean>;
+  /** Save the calendar details of a project or learning path (optimistic). */
+  setCalendarProperties: (id: string, properties: CalendarProperties) => Promise<boolean>;
   /** The shared "apply locally, POST, adopt server result, revert on failure" pattern. */
   optimisticWrite: (write: OptimisticWrite) => Promise<boolean>;
 }
@@ -1275,6 +1289,48 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     }
   };
 
+  const withCalendar = (
+    snapshot: SnapshotData,
+    change: (c: NonNullable<SnapshotData["calendar"]>) => NonNullable<SnapshotData["calendar"]>,
+  ): SnapshotData =>
+    snapshot.calendar ? { ...snapshot, calendar: change(snapshot.calendar) } : snapshot;
+
+  const setCalendarDefault: WorkbenchActions["setCalendarDefault"] = (on) =>
+    optimisticWrite({
+      key: pendingKeys.calendarDefault,
+      request: (a) => a.postJson(calendarUrls.default, { enabled: on }),
+      apply: (s) => withCalendar(s, (c) => ({ ...c, default: on })),
+      revert: (s) => withCalendar(s, (c) => ({ ...c, default: !on })),
+      failureMessage: `Could not turn Save to calendar ${on ? "on" : "off"} — reverted.`,
+    });
+
+  const setCalendarEntry: WorkbenchActions["setCalendarEntry"] = (id, on) =>
+    optimisticWrite({
+      key: pendingKeys.calendarEntry(id),
+      request: (a) => a.postJson(calendarUrls.entry(id), { enabled: on }),
+      apply: (s) => withCalendar(s, (c) => ({ ...c, entries: { ...c.entries, [id]: on } })),
+      revert: (s) => withCalendar(s, (c) => ({ ...c, entries: { ...c.entries, [id]: !on } })),
+      failureMessage: "Could not change Add to calendar — reverted.",
+    });
+
+  const setCalendarProperties: WorkbenchActions["setCalendarProperties"] = (id, properties) => {
+    const before = state.snapshot.calendar?.properties[id];
+    const put = (s: SnapshotData, value: CalendarProperties | undefined) =>
+      withCalendar(s, (c) => {
+        const next = { ...c.properties };
+        if (value) next[id] = value;
+        else delete next[id];
+        return { ...c, properties: next };
+      });
+    return optimisticWrite({
+      key: pendingKeys.calendarProperties(id),
+      request: (a) => a.postJson(calendarUrls.properties(id), properties),
+      apply: (s) => put(s, properties),
+      revert: (s) => put(s, before),
+      failureMessage: "Could not save the calendar details — reverted.",
+    });
+  };
+
   const addToToday: WorkbenchActions["addToToday"] = async (entry) => {
     const today = todayOf(state.snapshot);
     if (hasEntry(today, entry)) return true;
@@ -1338,6 +1394,9 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     removeFromToday,
     setTodayEntries,
     setTodayEnabled,
+    setCalendarDefault,
+    setCalendarEntry,
+    setCalendarProperties,
     dismissError: () => setState((s) => (s.lastError ? { ...s, lastError: null } : s)),
     optimisticWrite,
   };

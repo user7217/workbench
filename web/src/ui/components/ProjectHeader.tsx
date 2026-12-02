@@ -14,6 +14,7 @@ import {
   type Project,
 } from "@workbench-core";
 import { ChildProjectRows } from "./ChildProjects";
+import { CalendarToggle } from "./CalendarToggle";
 import { EditableField } from "./Editing";
 import { StatusMenu } from "./StatusMenu";
 import { TodayToggle } from "./TodayToggle";
@@ -88,6 +89,7 @@ export function ProjectHeader({ project: activeProject }: { project: Project }) 
           </div>
         </div>
         <div className="header-status-control">
+          <CalendarToggle id={activeProject.id} subject={activeProject.name} />
           <TodayToggle
             variant="pill"
             entry={{ kind: "project", id: activeProject.id }}

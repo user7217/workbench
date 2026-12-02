@@ -3,6 +3,7 @@
  * related projects and the topic selector strip.
  */
 import { useWorkbench, ENTITY_STATUSES, pendingKeys, type LearningPath } from "@workbench-core";
+import { CalendarToggle } from "./CalendarToggle";
 import { EditableField } from "./Editing";
 import { StatusMenu } from "./StatusMenu";
 import { TodayToggle } from "./TodayToggle";
@@ -33,6 +34,7 @@ export function LearningHeader({ learningPath: activeLp }: { learningPath: Learn
           </EditableField>
         </div>
         <div className="header-status-control">
+          <CalendarToggle id={activeLp.id} subject={activeLp.name} />
           <TodayToggle
             variant="pill"
             entry={{ kind: "learning", id: activeLp.id }}

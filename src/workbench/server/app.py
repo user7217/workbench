@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import os
 from collections.abc import Callable
@@ -15,6 +16,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from workbench.calendar_choices import CalendarChoices, clean_properties
+from workbench.calendar_sync import CalendarSyncWorker
+from workbench.config import get_workbench_dir, load_local_config, save_local_config
 from workbench.discovery.github import run_github_discovery
 from workbench.server.agent_api import create_agent_app
 from workbench.server.agent_socket import AgentSocketServer, agent_socket_settings_from_env
@@ -206,10 +210,26 @@ def create_app(
         if enable_background_loop and interval > 0:
             bg_task = asyncio.create_task(_poll_loop())
 
+        calendar_worker: CalendarSyncWorker | None = None
+        local_cfg = load_local_config()
+        if local_cfg.calendar_id:
+            state.calendar_save = local_cfg.calendar_save
+            state.calendar_choices = CalendarChoices(get_workbench_dir() / "calendar.json")
+        if enable_background_loop and local_cfg.calendar_id:
+            calendar_worker = CalendarSyncWorker(
+                local_cfg,
+                state.get_snapshot_dict,
+                state.calendar_choices,
+                state.state_dir / "calendar-synced",
+            )
+            calendar_worker.start()
+
         try:
             yield
         finally:
             stop_event.set()
+            if calendar_worker:
+                calendar_worker.stop()
             if bg_task:
                 bg_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -343,6 +363,51 @@ def create_app(
     @app.post("/api/today/enabled")
     async def post_today_enabled(request: Request) -> JSONResponse:
         return await _run_body_write(request, state, set_today_enabled)
+
+    # Calendar switches, kept on this computer (not in the data repo)
+    async def _read_switch(request: Request) -> bool:
+        _require_write_headers(request)
+        enabled = (await _read_json_object(request)).get("enabled")
+        if not isinstance(enabled, bool):
+            raise HTTPException(status_code=400, detail="'enabled' must be true or false")
+        if state.calendar_choices is None:
+            raise HTTPException(status_code=404, detail="No calendar is set up")
+        return enabled
+
+    # "Save to calendar": the starting choice for new projects and learning paths
+    @app.post("/api/calendar/default")
+    async def post_calendar_default(request: Request) -> JSONResponse:
+        enabled = await _read_switch(request)
+        state.get_snapshot_dict()  # entries that exist now keep the old default
+        save_local_config(dataclasses.replace(load_local_config(), calendar_save=enabled))
+        state.calendar_save = enabled
+        return _write_response(state, state.get_snapshot_dict())
+
+    @app.post("/api/calendar/entries/{entry_id}")
+    async def post_calendar_entry(entry_id: str, request: Request) -> JSONResponse:
+        enabled = await _read_switch(request)
+        if entry_id not in state.get_snapshot_dict()["calendar"]["entries"]:
+            raise HTTPException(status_code=404, detail="Unknown project or learning path")
+        state.calendar_choices.set(entry_id, enabled)
+        return _write_response(state, state.get_snapshot_dict())
+
+    # Properties (time, days, location, description): written to the entry's upcoming events
+    @app.post("/api/calendar/entries/{entry_id}/properties")
+    async def post_calendar_properties(entry_id: str, request: Request) -> JSONResponse:
+        _require_write_headers(request)
+        body = await _read_json_object(request)
+        if state.calendar_choices is None:
+            raise HTTPException(status_code=404, detail="No calendar is set up")
+        if entry_id not in state.get_snapshot_dict()["calendar"]["entries"]:
+            raise HTTPException(status_code=404, detail="Unknown project or learning path")
+        props = clean_properties(body)
+        if props is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Needs a start and end time (HH:MM, ending after it starts)",
+            )
+        state.calendar_choices.set_properties(entry_id, props)
+        return _write_response(state, state.get_snapshot_dict())
 
     # Serve built UI static files if web/dist exists
     if dist_dir.exists() and (dist_dir / "index.html").exists():

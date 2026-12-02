@@ -6,6 +6,10 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+### Added
+
+- **Calendar sync (optional, off by default):** with `calendar_id` in `config.toml`, each project and learning path gets an **Add to calendar** switch (**Save to calendar** in Settings sets it for new ones). For those switched on, the server ticks and unticks tagged events as items are finished or reopened; switching one off removes its upcoming agent-made events. It uses a coding agent with a calendar connector and checks its tool log. `workbench calendar-sync` runs it by hand ([docs/reference.md](docs/reference.md)). A **Properties** button sets the time, repeat days, location and description, which are written to the entry's upcoming agent-made events and read back from the calendar.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added

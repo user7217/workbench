@@ -14,6 +14,9 @@ DEFAULT_UPDATER_COMMAND = (
 )
 # The privacy reviewer also only answers with JSON, so it gets no tools either
 DEFAULT_REVIEWER_COMMAND = DEFAULT_UPDATER_COMMAND
+# The calendar sync adds its own tool permissions to this command
+DEFAULT_CALENDAR_COMMAND = "claude -p --model sonnet"
+DEFAULT_CALENDAR_TOOL_PREFIX = "mcp__claude_ai_Google_Calendar__"
 
 
 @dataclass
@@ -32,6 +35,13 @@ class WorkbenchLocalConfig:
     # workbench-update skill), "headless" (a background agent does it, see updater.py) or "off"
     update_mode: Literal["session", "headless", "off"] = "session"
     updater_command: str = DEFAULT_UPDATER_COMMAND
+    # Calendar sync (calendar_sync.py) is off unless calendar_id names the calendar to tick
+    calendar_id: str = ""
+    # "Save to calendar" in Settings: whether new projects and learning paths start switched on
+    calendar_save: bool = True
+    calendar_command: str = DEFAULT_CALENDAR_COMMAND
+    calendar_tool_prefix: str = DEFAULT_CALENDAR_TOOL_PREFIX
+    calendar_delay_seconds: int = 90
 
     def to_toml(self) -> str:
         def _fmt_str(s: str) -> str:
@@ -52,6 +62,11 @@ class WorkbenchLocalConfig:
             f"github_api_base = {_fmt_str(self.github_api_base)}",
             f"update_mode = {_fmt_str(self.update_mode)}",
             f"updater_command = {_fmt_str(self.updater_command)}",
+            f"calendar_id = {_fmt_str(self.calendar_id)}",
+            f"calendar_save = {'true' if self.calendar_save else 'false'}",
+            f"calendar_command = {_fmt_str(self.calendar_command)}",
+            f"calendar_tool_prefix = {_fmt_str(self.calendar_tool_prefix)}",
+            f"calendar_delay_seconds = {int(self.calendar_delay_seconds)}",
         ]
         return "\n".join(lines) + "\n"
 
@@ -97,6 +112,11 @@ def load_local_config(
         github_api_base=str(data.get("github_api_base", "https://api.github.com")),
         update_mode=update_mode,
         updater_command=str(data.get("updater_command", DEFAULT_UPDATER_COMMAND)),
+        calendar_id=str(data.get("calendar_id", "")),
+        calendar_save=data.get("calendar_save", True) is not False,
+        calendar_command=str(data.get("calendar_command", DEFAULT_CALENDAR_COMMAND)),
+        calendar_tool_prefix=str(data.get("calendar_tool_prefix", DEFAULT_CALENDAR_TOOL_PREFIX)),
+        calendar_delay_seconds=int(data.get("calendar_delay_seconds", 90)),
     )
 
 
