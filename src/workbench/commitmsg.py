@@ -17,6 +17,10 @@ Kinds (who writes them):
     archive  workbench archive-empty
     discover local / GitHub discovery registrations
     undo     workbench undo
+    delete   workbench delete / dashboard delete: a project or learning path moved to the bin
+    restore  workbench restore / dashboard restore: moved back out of the bin
+    purge    bin entries permanently deleted (expired ones by any CLI write and the server,
+             or by hand with `workbench bin empty` / the dashboard)
 """
 
 from __future__ import annotations
@@ -38,6 +42,9 @@ KINDS: tuple[str, ...] = (
     "archive",
     "discover",
     "undo",
+    "delete",
+    "restore",
+    "purge",
 )
 
 MESSAGE_RE = re.compile(

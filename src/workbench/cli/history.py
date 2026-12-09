@@ -53,7 +53,18 @@ def cmd_history(
     cfg = load_local_config()
     fetch_origin(data_dir, branch=cfg.branch)
 
-    paths = ["--", f"projects/{item_id}", f"learning/{item_id}"] if item_id else []
+    # The id's own folders, and its entries in the bin (<id>--<stamp>; ids never contain "--")
+    paths = (
+        [
+            "--",
+            f"projects/{item_id}",
+            f"learning/{item_id}",
+            f"bin/projects/{item_id}--*",
+            f"bin/learning/{item_id}--*",
+        ]
+        if item_id
+        else []
+    )
     if not kinds and not project:
         args = ["log", f"origin/{cfg.branch}", f"-n{limit}", "--oneline", *paths]
         typer.echo(run_git(args, cwd=data_dir).stdout, nl=False)

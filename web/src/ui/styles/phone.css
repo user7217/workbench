@@ -278,4 +278,45 @@
   .toast-error {
     bottom: calc(var(--tabbar-h) + 10px);
   }
+
+  /* Bin: each row stacks, its actions full width and thumb-sized */
+  .bin-row {
+    padding: 12px;
+  }
+
+  .bin-row-main {
+    flex-basis: 100%;
+  }
+
+  .bin-row-side {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .bin-row-actions {
+    flex: 1 1 100%;
+  }
+
+  .bin-row-actions button {
+    flex: 1;
+    min-height: 40px;
+  }
+
+  .toast-notice,
+  .toast-notice.above-error {
+    left: 12px;
+    right: 12px;
+    max-width: none;
+    bottom: calc(var(--tabbar-h) + 10px);
+  }
+
+  .toast-notice.above-error {
+    bottom: calc(var(--tabbar-h) + 54px);
+  }
+
+  .toast-notice-action,
+  .toast-notice-close {
+    min-height: 34px;
+  }
 }

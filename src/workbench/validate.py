@@ -51,6 +51,8 @@ def is_allowed_repo_relative_path(rel_path: str) -> bool:
         return False
     if rel_path in ("workbench.yaml", TODAY_FILE):
         return True
+    if parts[0] == "bin":
+        return _is_allowed_bin_path(parts)
     if len(parts) == 3 and parts[0] == "projects" and parts[2] == "project.yaml":
         return bool(SLUG_RE.fullmatch(parts[1])) and len(parts[1]) <= 48
     if len(parts) == 3 and parts[0] == "learning" and parts[2] == "path.yaml":
@@ -71,6 +73,93 @@ def is_allowed_repo_relative_path(rel_path: str) -> bool:
     return False
 
 
+BIN_IGNORED_REPOS = "bin/ignored-repos.yaml"
+# bin/<kind>/<id>--<UTCSTAMP>/ (see workbench.bin)
+_BIN_ENTRY_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*--\d{8}T\d{6}Z$")
+
+
+def _is_allowed_bin_path(parts: tuple[str, ...]) -> bool:
+    """bin/ignored-repos.yaml, and a deleted project's or learning path's files under bin/."""
+    if "/".join(parts) == BIN_IGNORED_REPOS:
+        return True
+    if len(parts) < 4 or not _BIN_ENTRY_RE.fullmatch(parts[2]):
+        return False
+    if parts[1] == "projects":
+        return len(parts) == 4 and parts[3] in ("project.yaml", "deleted.yaml")
+    if parts[1] == "learning":
+        if len(parts) == 4:
+            return parts[3] in ("path.yaml", "deleted.yaml")
+        if len(parts) == 5 and parts[3] == "topics" and parts[4].endswith(".md"):
+            topic_id = parts[4][:-3]
+            return bool(SLUG_RE.fullmatch(topic_id)) and len(topic_id) <= 48
+    return False
+
+
+def is_bin_path(rel_path: str) -> bool:
+    """Whether a repo-relative path is inside bin/ (the bin and its discovery ignore list)."""
+    return rel_path.split("/", 1)[0] == "bin"
+
+
+def validate_bin_file(path: Path, rel_path: str) -> ValidationResult:
+    """Shape check of one changed file under bin/ (deleted.yaml, ignored-repos.yaml, moved files).
+
+    A moved project.yaml / path.yaml gets the same structural and privacy checks as an active
+    one (without cross-references); topic notes the privacy scan.
+    """
+    from workbench import bin as wbbin
+
+    res = ValidationResult()
+    parts = rel_path.split("/")
+    if rel_path == BIN_IGNORED_REPOS:
+        res.errors.extend(wbbin.check_ignored_doc(_load_plain_or_none(path, res, rel_path)))
+        return res
+    kind = "project" if parts[1] == "projects" else "learning"
+    entry_id = parts[2].split("--", 1)[0]
+    if parts[-1] == "deleted.yaml":
+        plain = _load_plain_or_none(path, res, rel_path)
+        if res.ok:
+            res.errors.extend(wbbin.check_deleted_doc(plain, kind, parts[2]))
+    elif parts[-1] == "project.yaml":
+        res.merge(validate_project_file(path, expected_dir_id=entry_id)[0])
+    elif parts[-1] == "path.yaml":
+        res.merge(validate_learning_file(path, expected_dir_id=entry_id, check_topics_dir=False)[0])
+    elif path.suffix == ".md":
+        res.merge(validate_any_file(path))
+    return res
+
+
+def _load_plain_or_none(path: Path, res: ValidationResult, rel_path: str) -> Any:
+    try:
+        return to_plain_python(load_yaml_roundtrip(path))
+    except (YAMLError, OSError) as exc:
+        res.errors.append(f"{rel_path}: YAML load error: {exc}")
+        return None
+
+
+def validate_bin(repo_root: Path) -> ValidationResult:
+    """The bin's shape: ignored-repos.yaml, and each entry's deleted.yaml and main file.
+
+    The deleted projects' and learning paths' own files are not part of the active checks
+    (id uniqueness, parent links, related_projects).
+    """
+    from workbench import bin as wbbin
+
+    res = ValidationResult()
+    ignored = repo_root / BIN_IGNORED_REPOS
+    if ignored.is_file():
+        res.merge(validate_bin_file(ignored, BIN_IGNORED_REPOS))
+    for kind, entry_dir in wbbin.entry_dirs(repo_root):
+        rel = entry_dir.relative_to(repo_root).as_posix()
+        deleted = entry_dir / wbbin.DELETED_FILE
+        if not deleted.is_file():
+            res.errors.append(f"{rel}: missing {wbbin.DELETED_FILE}")
+        else:
+            res.merge(validate_bin_file(deleted, f"{rel}/{wbbin.DELETED_FILE}"))
+        if not (entry_dir / wbbin.MAIN_FILES[kind]).is_file():
+            res.errors.append(f"{rel}: missing {wbbin.MAIN_FILES[kind]}")
+    return res
+
+
 def validate_changed_paths(rel_paths: list[str]) -> ValidationResult:
     """Verify that every changed path is an allowed path."""
     res = ValidationResult()
@@ -78,7 +167,7 @@ def validate_changed_paths(rel_paths: list[str]) -> ValidationResult:
         norm = rel.strip("/")
         if not is_allowed_repo_relative_path(norm):
             res.errors.append(
-                f"Disallowed path '{norm}': pushes may only touch workbench.yaml, today.yaml, projects/<id>/project.yaml, and learning/<id>/**"
+                f"Disallowed path '{norm}': pushes may only touch workbench.yaml, today.yaml, projects/<id>/project.yaml, learning/<id>/** and bin/**"
             )
     return res
 
@@ -359,8 +448,12 @@ def validate_data_repo(repo_root: Path) -> ValidationResult:
                 res.errors.append(
                     f"Disallowed path '{rel}': only workbench.yaml, today.yaml, "
                     "projects/<id>/project.yaml, learning/<id>/path.yaml and "
-                    "learning/<id>/topics/<id>.md are permitted"
+                    "learning/<id>/topics/<id>.md (and the same under "
+                    "bin/<projects|learning>/<id>--<stamp>/ with deleted.yaml, plus "
+                    "bin/ignored-repos.yaml) are permitted"
                 )
+
+    res.merge(validate_bin(repo_root))
 
     seen_ids: set[str] = set()
     valid_projects: list[Project] = []

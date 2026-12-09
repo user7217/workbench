@@ -208,6 +208,10 @@ updater_command = 'claude -p --model haiku --tools "" --strict-mcp-config --no-s
 #   "required" refuse to push when the review fails or cannot run
 privacy_review = "off"
 reviewer_command = 'claude -p --model haiku --tools "" --strict-mcp-config --no-session-persistence'
+
+# Days a project or learning path deleted with `workbench delete` stays in the bin before it is
+# permanently deleted (section 8). Only sets purge_at at delete time.
+bin_retention_days = 30
 ```
 
 Keys that Workbench does not know are ignored and dropped the next time it writes the file. This includes `today` from earlier development builds: the Today's Work switch is now `enabled` in `today.yaml` ([section 7](#7-todays-work-list-todayyaml)).
@@ -233,6 +237,7 @@ Read by `create_app()` in [`src/workbench/server/app.py`](../src/workbench/serve
 | `WORKBENCH_ALLOWED_HOSTS` | `""` (any); `127.0.0.1,localhost` when `workbench serve` listens on `127.0.0.1` or `localhost` | Comma-separated host names the server answers to; requests with any other `Host` header get `400`. Blocks DNS rebinding against a localhost server. |
 | `WORKBENCH_BIND` | `127.0.0.1` | Host address `docker-compose.yml` publishes the port on (set it to the server's `100.x.y.z` Tailscale IP). Inside the container the server listens on `0.0.0.0`. |
 | `WORKBENCH_PORT` | `8420` | Port inside the container and for `make demo`. |
+| `WORKBENCH_BIN_RETENTION_DAYS` | `30` | Days a project or learning path deleted from the dashboard stays in the bin before the server purges it ([section 8](#8-the-bin-bin)). Only sets `purge_at` at delete time; a value that is not a whole number of days falls back to `30`. |
 | `WORKBENCH_AGENT_SOCKET` | `""` (off) | Path, inside the server, of a Unix socket on which the server also serves the restricted agent API for the claude.ai connector ([web-connector.md](web-connector.md)): reading projects and learning paths, statuses, notes and summaries, adding items and filing suggestions, committed as `web(...)`. Unset means no socket. |
 | `WORKBENCH_AGENT_SOCKET_UID`, `WORKBENCH_AGENT_SOCKET_GID` | none | Owner of the agent socket, which is created with mode `0600`: the user the connector runs as (for a rootless container, the uid of the host user it runs under). |
 | `WORKBENCH_AGENT_DIR` | `./agent` | Host directory `docker-compose.yml` mounts at `/agent` for the agent socket. |
@@ -244,11 +249,11 @@ The built UI is looked up in this order: `WORKBENCH_WEB_DIST` if set; the copy s
 
 ## 5. Server HTTP API Reference
 
-Every `POST` endpoint requires `Content-Type: application/json` and the custom header `X-Workbench: 1` (CSRF protection); requests without them get `415` or `403`. Bodies are JSON objects, and unknown keys are rejected with `400`. Every write except `/api/sync` validates the change, commits it to `workbench-data` (an `edit(...)` commit), pushes it, and answers `{"ok": true, "snapshot": ..., "status": ...}` with the fresh snapshot. Errors use `400` (bad input), `404` (unknown project or item), `409` (push conflict after retries) or `422` (the change would fail validation).
+Every `POST` endpoint requires `Content-Type: application/json` and the custom header `X-Workbench: 1` (CSRF protection); requests without them get `415` or `403`. Bodies are JSON objects, and unknown keys are rejected with `400`. Every write except `/api/sync` validates the change, commits it to `workbench-data` (an `edit(...)` commit; the bin writes commit `delete(...)`, `restore(...)` and `purge(...)`), pushes it, and answers `{"ok": true, "snapshot": ..., "status": ...}` with the fresh snapshot. Errors use `400` (bad input), `404` (unknown project or item), `409` (push conflict after retries) or `422` (the change would fail validation).
 
 | Method & Route | Request Body | Description |
 | :--- | :--- | :--- |
-| `GET /api/snapshot` | — | Return the current validated snapshot (`projects`, `learning`, `topic_markdowns`, `today` with the Today's Work list, `updated_at` with each project's and path's last change time from git, `commit`, `synced_at`). `today` is always present: `{"enabled": true\|false, "day": "YYYY-MM-DD"\|null, "entries": [{"kind", "id", "item"?, "added"}]}`, and `{"enabled": true, "day": null, "entries": []}` when the repository has no `today.yaml` ([section 7](#7-todays-work-list-todayyaml)). The entries are sent even when `enabled` is `false`. |
+| `GET /api/snapshot` | — | Return the current validated snapshot (`projects`, `learning`, `topic_markdowns`, `today` with the Today's Work list, `updated_at` with each project's and path's last change time from git, `commit`, `synced_at`). `today` is always present: `{"enabled": true\|false, "day": "YYYY-MM-DD"\|null, "entries": [{"kind", "id", "item"?, "added"}]}`, and `{"enabled": true, "day": null, "entries": []}` when the repository has no `today.yaml` ([section 7](#7-todays-work-list-todayyaml)). The entries are sent even when `enabled` is `false`. `bin` lists the bin's entries, newest first: `[{"kind": "project"\|"learning", "entry": "<id>--<stamp>", "id", "name", "deleted_at", "purge_at", "days_left", "detached": [...]}]` (`days_left` is worked out on every request, rounded up, never below 0; [section 8](#8-the-bin-bin)). The deleted projects and paths are never in `projects` or `learning`. |
 | `GET /api/status` | — | Return sync health (`last_good_commit`, `last_checked_at`, `last_error`). |
 | `POST /api/sync` | `{}` | Trigger an immediate `git fetch` + validation sync against `origin/main` (commits nothing). |
 | `POST /api/projects/{id}/status` | `{"status": "..."}` | Update a project's top-level status (`planned`, `active`, `paused`, `done`, `archived`). |
@@ -260,6 +265,10 @@ Every `POST` endpoint requires `Content-Type: application/json` and the custom h
 | `POST /api/projects/{id}/items/{item_id}/move` | `{"position": <int>, "parent_id"?: "<id>"}` | Move an item to index `position` among its siblings. With `parent_id`, a component moves under another phase or component (not under itself or its own descendants); phases can only be reordered. |
 | `POST /api/learning/{id}/items/{item_id}/move` | `{"position": <int>}` | Reorder a topic among the path's topics (the study order), or a subtopic among its topic's subtopics. Commits `edit(learning/<id>/<item>): move to position <n>`. |
 | `POST /api/projects/{id}/items/{item_id}/delete` | `{"confirm": true}` | Delete a phase, topic, or component and everything under it. Refused while another component still lists a removed id in `depends_on`, or a child project sits under a removed item. |
+| `POST /api/projects/{id}/delete` | `{"confirm": true}` | Move the project to the bin ([section 8](#8-the-bin-bin)): its child projects are detached, learning paths' `related_projects` and Today entries naming it are removed, and its repos go on the discovery ignore list, in one commit `delete(<id>): move to bin[; detached a, b]`. Answers `{"ok": true, "entry": "<id>--<stamp>", "purge_at": "...", "detached": [...], "snapshot", "status"}`. `400` without `confirm: true`, `404` for an unknown project. |
+| `POST /api/learning/{id}/delete` | `{"confirm": true}` | Move the learning path to the bin (Today entries naming it are removed); same answer as for a project, commit `delete(learning/<id>): move to bin`. |
+| `POST /api/bin/{kind}/{entry}/restore` | `{}` | Move a bin entry (`kind` is `project` or `learning`, `entry` its folder name) back. A restored child project keeps `parent`/`under` only if that parent and item still exist. Answers `{"ok": true, "kind", "id", "snapshot", "status"}`; `404` for an unknown entry or kind, `409` when an active project or learning path has the id. Commit `restore(<id>): from bin`. |
+| `POST /api/bin/{kind}/{entry}/purge` | `{"confirm": true}` | Permanently delete a bin entry now (it stays in git history). Answers `{"ok": true, "snapshot", "status"}`; `400` without `confirm: true`, `404` for an unknown entry. Commit `purge(<id>): delete permanently`. |
 | `POST /api/projects/{id}/suggestions/{sug_id}/keep` | `{}` | Move a suggestion from the inbox into the tree as a `not_started` item under its `under` (a new phase/topic when it has none). `422` if that item no longer exists. Returns `item_id`. |
 | `POST /api/projects/{id}/suggestions/{sug_id}/dismiss` | `{}` | Dismiss and remove a suggestion from the inbox. |
 | `POST /api/today` | `{"day": "YYYY-MM-DD", "entries": [{"kind": "project"\|"learning", "id": "<id>", "item"?: "<id>"\|null}]}` | Replace the Today's Work list in `today.yaml` (created when missing) with `entries`, in the order given. Both keys are required; `added` is not accepted. An entry already in the list keeps its `added` date and a new one gets `day`. An empty list keeps the file with `entries: []`. Entries are not looked up, so one may name a project or item that does not exist. `400` for a bad date, kind or id, a duplicate entry, or more than 60 entries. Removing entries is never refused by the semantic diff guard. While Today's Work is turned off (`enabled: false` in `today.yaml` as it is on the remote) the answer is `403` with `{"detail": "Today's Work is turned off"}` and nothing is changed. |
@@ -290,12 +299,16 @@ Every command runs on the laptop (where `~/.workbench/config.toml` and the `~/.w
 | `workbench new "<Name>"` | `--learning`, `--parent <project>`, `--under <item-id>`, `--status <status>`. |
 | `workbench attach` | `--id <child>`, `--parent <project>`, `--under <item-id>` (all required). |
 | `workbench detach` | `--id <child>`. |
-| `workbench link` | `--id <project>`. Run inside the repo to attach it to that project. |
+| `workbench link` | `--id <project>`. Run inside the repo to attach it to that project. Takes the repo off the bin's discovery ignore list. |
+| `workbench delete <project-or-path>` | `--yes` / `-y` (do not ask). Move a project or learning path to the bin ([section 8](#8-the-bin-bin)); an id used by both is refused. Prints `Moved <id> to the bin (permanently deleted after <date>); detached: a, b (<sha8>)`. |
+| `workbench restore <id-or-entry>` | An id (its newest bin entry) or an entry name `<id>--<stamp>`. Refused while an active project or learning path has the id. Prints `Restored <id> from the bin (<sha8>)`. |
+| `workbench bin` | List the bin, newest first: `<kind> <id> <name> deleted <date> purge <date> (<n> days left)`. |
+| `workbench bin empty` | `--all` (every entry, not only expired ones; asks unless `--yes`), `--yes` / `-y`. Permanently delete bin entries in one `purge` commit. |
 | `workbench archive-empty` | `--dry-run`, `--keep <id>` (repeatable). Only `origin: discovered` projects with no phases or topics. |
 | `workbench discover` | `--local`. Scan `scan_roots` for repositories the user owns. |
 | `workbench learning import <file>` | A `.md` outline or `.yaml` path; merges into an existing path without moving statuses back. |
 | `workbench learning export <path-id>` | Print the path as a Markdown outline. |
-| `workbench history [<id>]` | `-n/--limit` (default 20), `--kind <kind>[,<kind>]`, `--project <id>`. |
+| `workbench history [<id>]` | `-n/--limit` (default 20), `--kind <kind>[,<kind>]` (any commit kind, e.g. `update`, `delete`, `restore`, `purge`), `--project <id>`. With an id, the id's bin entries count too. |
 | `workbench undo <commit>` | Revert one `workbench-data` commit and push the revert. |
 | `workbench hook-check` | `--mark-seen`. Read by the agent hooks from stdin; `--mark-seen` records the current changes as needing no update. |
 | `workbench auto-update` | `--job <file>` (written by the hook) or `--transcript <file.jsonl>`, plus `--dry-run`. Run by hand inside the project repo. |
@@ -341,3 +354,52 @@ entries:
 - The dashboard writes the file through `POST /api/today` ([section 5](#5-server-http-api-reference)); its commits are `edit(today): add <entry>`, `edit(today): remove <entry>`, `edit(today): set <n> entries for <day>` or `edit(today): clear`, where `<entry>` is `<project>[/<item>]` or `learning/<path>[/<item>]`. The switch is written through `POST /api/today/enabled` (`edit(today): turn on` / `edit(today): turn off`). There is no CLI command for either.
 - A Workbench version from before this file existed rejects it as a disallowed path, so every install (server, desktop app, CLI) must be updated before the list is used.
 - `enabled: false` turns Today's Work off for every device and server reading the repository: the dashboard hides the Today tab and the sun and **Today** buttons, and `POST /api/today` is refused. The file is still validated and the day and entries are kept ([today.md](today.md#5-turning-it-off)).
+
+---
+
+## 8. The Bin (`bin/`)
+
+Deleting a project or learning path (`workbench delete`, or the dashboard) does not remove it at once: its whole folder moves to `bin/` in the same `workbench-data` repository, where it stays until its purge date. Items inside a project or path are not binned (deleting one removes it directly).
+
+```
+bin/
+  projects/<id>--<UTCSTAMP>/      # e.g. rover--20261209T143005Z: the former projects/<id>/
+    project.yaml
+    deleted.yaml
+  learning/<id>--<UTCSTAMP>/      # the former learning/<id>/, topic notes included
+    path.yaml
+    topics/<id>.md
+    deleted.yaml
+  ignored-repos.yaml              # permanent discovery ignore list
+```
+
+`deleted.yaml`:
+
+```yaml
+kind: project                     # project | learning
+id: rover
+name: Rover                       # display name at delete time
+deleted_at: '2026-12-09T14:30:05Z'
+purge_at: '2027-01-08T14:30:05Z'  # deleted_at + retention days
+detached: [child-a, child-b]      # child projects detached by the delete (informational)
+```
+
+`ignored-repos.yaml`:
+
+```yaml
+repos:
+  - github: owner/name            # optional
+    root_commit: <sha>            # optional; at least one of the two; a repo matches on either
+    project: rover                # the deleted project it came from
+    deleted_at: '2026-12-09T14:30:05Z'
+```
+
+- **Delete.** One commit moves the folder and removes every link to it: child projects (`parent: <id>`) lose `parent`/`under`, learning paths drop the id from `related_projects`, and Today entries for the project or path (or any of its items) are removed. Nothing blocks a delete. A deleted project's repos are added to `ignored-repos.yaml`, so local and GitHub discovery never register them again, even after the purge.
+- **Restore.** The folder moves back. A restored child project keeps `parent`/`under` if that parent and item still exist, and loses them otherwise; a restored learning path drops `related_projects` entries naming projects that no longer exist. Removed Today entries, `related_projects` entries and detached children's links are not put back. A restored project's repos come off the ignore list. Restore is refused while an active project or learning path has the same id (`409`).
+- **Purge.** An entry is removed from the tree (it stays in git history) once `purge_at` has passed. The dashboard server does this from its background sync loop; every CLI write that goes through the push pipeline (`set`, `add`, `new`, `attach`, `detach`, `link`, `push`, `delete`, `restore`, ...) does it too, as a separate `purge: <n> bin entries past <days> days` commit pushed with the change. A purge problem never fails the command; it is reported as a warning and tried again by the next write. `workbench bin empty` purges by hand.
+- **Retention.** `bin_retention_days` in `config.toml` (CLI) and `WORKBENCH_BIN_RETENTION_DAYS` (server), both `30` by default, only set `purge_at` when an entry is deleted; purging always follows the stored `purge_at`.
+- **Linking.** `workbench link` takes the current repo off the ignore list.
+- **Validation.** `deleted.yaml` and `ignored-repos.yaml` are checked for shape, and each entry needs its `project.yaml` or `path.yaml`. The deleted files are not part of the snapshot, the id uniqueness check or the cross-reference checks (`parent`/`under`, `related_projects`), so an id in the bin may be reused by a new project. Changed files under `bin/` skip the semantic diff guard and the removed-file check of `workbench push`: moving into and out of the bin removes files there by design.
+- **Commits.** `delete(<id>): move to bin[; detached a, b]`, `delete(learning/<id>): move to bin`, `restore(<id>): from bin`, `purge(<id>): delete permanently`, `purge: <n> bin entries past <days> days`, `purge: empty the bin (<n> bin entries)`.
+- The claude.ai connector (agent socket) cannot delete, restore or purge.
+- A Workbench version from before the bin rejects `bin/` as a disallowed path, so every install (server, desktop app, CLI, connector image) must be updated before anything is deleted.

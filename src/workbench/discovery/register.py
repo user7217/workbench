@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ruamel.yaml.comments import CommentedMap
 
+from workbench.bin import is_repo_ignored, load_ignored_repos
 from workbench.commitmsg import build_message
 from workbench.gitops import (
     commit_all,
@@ -138,9 +139,14 @@ def register_discovered_repos(
                 if gh:
                     known_githubs.add(gh.lower())
 
+        # Repos of deleted projects stay out of discovery for good (bin/ignored-repos.yaml)
+        ignored = load_ignored_repos(wt_dir)
+
         registered_ids: list[str] = []
         for cand in candidates:
             if not cand.root_commit:
+                continue
+            if is_repo_ignored(ignored, cand.root_commit, cand.github):
                 continue
             if cand.root_commit in known_root_commits:
                 continue

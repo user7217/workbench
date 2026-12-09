@@ -1,6 +1,7 @@
 /**
  * Look-only state shared by the pages of the default look: resizable panel sizes, the project view
- * mode, the dependency map's layout, the active panel on narrow viewports and the disclosure sets that are not selection-driven.
+ * mode, the dependency map's layout, the active panel on narrow viewports, the disclosure sets that are not selection-driven
+ * and the short confirmation notice (e.g. "Moved … to the bin" with Undo).
  * App owns it (so it survives page switches) and provides it; components read it with useLook().
  */
 import type React from "react";
@@ -32,6 +33,12 @@ export type MobilePanel = "nav" | "contents" | "visual";
 type Disclosure = Record<string, boolean>;
 type SetDisclosure = React.Dispatch<React.SetStateAction<Disclosure>>;
 
+/** A short confirmation shown at the bottom of the screen, optionally with one action (Undo). */
+export interface LookNotice {
+  message: string;
+  action?: { label: string; run: () => void };
+}
+
 export interface LookState {
   viewMode: "list" | "visual";
   toggleProjectViewMode: () => void;
@@ -53,6 +60,11 @@ export interface LookState {
   setExpandedSubtopicItems: SetDisclosure;
   expandedContextSubtopics: Disclosure;
   setExpandedContextSubtopics: SetDisclosure;
+  /** The notice on screen (App shows it and clears it after a few seconds), or null. */
+  notice: LookNotice | null;
+  /** Show a notice, replacing any current one. */
+  showNotice: (notice: LookNotice) => void;
+  dismissNotice: () => void;
 }
 
 const LookContext = createContext<LookState | null>(null);
@@ -102,6 +114,11 @@ export function useLookState(): LookState {
   const [collapsedPhases, setCollapsedPhases] = useState<Disclosure>({});
   const [expandedSubtopicItems, setExpandedSubtopicItems] = useState<Disclosure>({});
   const [expandedContextSubtopics, setExpandedContextSubtopics] = useState<Disclosure>({});
+
+  // A new notice replaces the old one; a fresh object restarts App's dismiss timer even for the same text
+  const [notice, setNotice] = useState<LookNotice | null>(null);
+  const showNotice = useCallback((n: LookNotice) => setNotice({ ...n }), []);
+  const dismissNotice = useCallback(() => setNotice(null), []);
 
   // Responsive active panel for narrower viewports
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>("contents");
@@ -236,5 +253,8 @@ export function useLookState(): LookState {
     setExpandedSubtopicItems,
     expandedContextSubtopics,
     setExpandedContextSubtopics,
+    notice,
+    showNotice,
+    dismissNotice,
   };
 }

@@ -4,6 +4,7 @@ import { FooterBar } from "./components/FooterBar";
 import { SearchHeader } from "./components/SearchHeader";
 import { Sidebar } from "./components/Sidebar";
 import { LookProvider, useLookState } from "./lookState";
+import { BinPage } from "./pages/BinPage";
 import { HomePage } from "./pages/HomePage";
 import { LearningPage } from "./pages/LearningPage";
 import { ProjectPage } from "./pages/ProjectPage";
@@ -26,6 +27,14 @@ export function App() {
     const timer = setTimeout(dismissError, 4000);
     return () => clearTimeout(timer);
   }, [lastError, dismissError]);
+
+  // A confirmation notice stays long enough to reach its Undo (8s; a new notice restarts it)
+  const { notice, dismissNotice } = look;
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(dismissNotice, 8000);
+    return () => clearTimeout(timer);
+  }, [notice, dismissNotice]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -71,12 +80,44 @@ export function App() {
               {route.page === "project" && <ProjectPage />}
               {route.page === "learning" && <LearningPage />}
               {route.page === "learning-path" && <LearningPage />}
+              {route.page === "bin" && <BinPage />}
             </main>
           </div>
 
           <FooterBar />
         </div>
 
+        {notice && (
+          <div
+            className={toastError ? "toast-notice above-error" : "toast-notice"}
+            data-testid="toast-notice"
+            role="status"
+          >
+            <span className="toast-notice-text">{notice.message}</span>
+            {notice.action && (
+              <button
+                type="button"
+                className="toast-notice-action"
+                data-testid="toast-notice-action"
+                onClick={() => {
+                  const run = notice.action?.run;
+                  dismissNotice();
+                  run?.();
+                }}
+              >
+                {notice.action.label}
+              </button>
+            )}
+            <button
+              type="button"
+              className="toast-notice-close"
+              aria-label="Dismiss"
+              onClick={dismissNotice}
+            >
+              ×
+            </button>
+          </div>
+        )}
         {toastError && (
           <div className="toast-error" data-testid="toast-error">
             {toastError}

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from workbench import bin as wbbin
 from workbench.gitops import (
     GitError,
     clone_repo,
@@ -52,6 +53,8 @@ class ServerState:
     github_owners: list[str] = field(default_factory=list)
     github_read_token: str | None = None
     github_api_base: str = "https://api.github.com"
+    # Days a deleted project or learning path stays in the bin (WORKBENCH_BIN_RETENTION_DAYS)
+    bin_retention_days: int = wbbin.DEFAULT_RETENTION_DAYS
 
     snapshot: dict[str, Any] = field(
         default_factory=lambda: {
@@ -59,6 +62,7 @@ class ServerState:
             "learning": [],
             "topic_markdowns": {},
             "today": empty_today(),
+            "bin": [],
             "commit": None,
             "synced_at": None,
         }
@@ -97,6 +101,7 @@ class ServerState:
             if isinstance(data, dict) and "projects" in data and "learning" in data:
                 # A snapshot written before Today's Work existed has no `today` key
                 data.setdefault("today", empty_today())
+                data.setdefault("bin", [])
                 with self._lock:
                     self.snapshot = data
                     self.last_good_commit = data.get("commit")
@@ -179,6 +184,8 @@ class ServerState:
                 "learning": learning_list,
                 "topic_markdowns": topic_mds,
                 "today": _read_today(staging_wt),
+                # Deleted projects and learning paths; never part of projects/learning above
+                "bin": _read_bin(staging_wt),
                 "updated_at": _last_changed(staging_wt, self.env),
                 "commit": fetched_commit,
                 "synced_at": now_iso,
@@ -213,7 +220,10 @@ class ServerState:
     def get_snapshot_dict(self) -> dict[str, Any]:
         """The snapshot as handed to a client (a shallow copy of the cached data)."""
         with self._lock:
-            return dict(self.snapshot)
+            snapshot = dict(self.snapshot)
+        # days_left counts down between syncs, so it is worked out on every read
+        snapshot["bin"] = _bin_with_days_left(snapshot.get("bin") or [], wbbin.utc_now())
+        return snapshot
 
 
 def _last_changed(repo_root: Path, env: dict[str, str] | None = None) -> dict[str, dict[str, str]]:
@@ -236,6 +246,33 @@ def _last_changed(repo_root: Path, env: dict[str, str] | None = None) -> dict[st
         if len(parts) >= 2 and parts[0] in ("projects", "learning") and when:
             # git log lists newest commits first, so the first time seen is the latest change
             out[parts[0]].setdefault(parts[1], when)
+    return out
+
+
+def _read_bin(repo_root: Path) -> list[dict[str, Any]]:
+    """The bin's entries, newest first, as the snapshot lists them (see workbench.bin)."""
+    now = wbbin.utc_now()
+    return [entry.to_dict(now) for entry in wbbin.list_entries(repo_root)]
+
+
+def _bin_with_days_left(
+    entries: list[dict[str, Any]], now: datetime.datetime
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for entry in entries:
+        purge_at = wbbin.parse_utc(entry.get("purge_at"))
+        days = wbbin.days_left(purge_at, now) if purge_at else 0
+        out.append({**entry, "days_left": days})
+    return out
+
+
+def expired_bin_entries(snapshot: dict[str, Any], now: datetime.datetime) -> list[dict[str, Any]]:
+    """Snapshot bin entries whose purge_at has passed."""
+    out = []
+    for entry in snapshot.get("bin") or []:
+        purge_at = wbbin.parse_utc(entry.get("purge_at"))
+        if purge_at is not None and purge_at <= now:
+            out.append(entry)
     return out
 
 

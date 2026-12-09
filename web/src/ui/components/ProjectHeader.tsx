@@ -13,6 +13,7 @@ import {
   pendingKeys,
   type Project,
 } from "@workbench-core";
+import { MoveToBinButton } from "./BinControls";
 import { ChildProjectRows } from "./ChildProjects";
 import { EditableField } from "./Editing";
 import { StatusMenu } from "./StatusMenu";
@@ -85,6 +86,7 @@ export function ProjectHeader({ project: activeProject }: { project: Project }) 
           )}
           <div className="header-tools-row">
             <ParentControl project={activeProject} />
+            <MoveToBinButton kind="project" id={activeProject.id} name={activeProject.name} />
           </div>
         </div>
         <div className="header-status-control">

@@ -1,11 +1,12 @@
 /**
  * The left sidebar of the default look: wordmark, collapse toggle, Home / Today / Learning /
- * Building navigation and shortcut lists of projects (with their phases) and learning paths.
+ * Building / Bin navigation and shortcut lists of projects (with their phases) and learning paths.
  * On a phone it becomes a tab bar along the bottom (styles/responsive.css).
  */
 import { useState } from "react";
 import { useWorkbench, getProjectGroups, todayHasWork } from "@workbench-core";
 import { SettingsMenu } from "./SettingsMenu";
+import { BinIcon } from "./BinControls";
 import { TodayIcon } from "./TodayToggle";
 
 // Left Sidebar — Compact, Collapsible, Home / Learning / Building only
@@ -21,6 +22,7 @@ export function Sidebar() {
     today,
     todayEnabled,
     todayPlan,
+    bin,
   } = useWorkbench();
   // A dot, not a count: the tab says there is something to do without keeping score
   const hasWorkToday = today.entries.length > 0 && todayHasWork(todayPlan());
@@ -158,6 +160,21 @@ export function Sidebar() {
             <line x1="12" y1="22.08" x2="12" y2="12" />
           </svg>
           {!sidebarCollapsed && <span>Building</span>}
+        </button>
+
+        <button
+          type="button"
+          data-testid="nav-bin"
+          className={route.page === "bin" ? "nav-item active" : "nav-item"}
+          onClick={() => navigate({ page: "bin" })}
+          title={
+            bin.length > 0
+              ? `Bin: ${bin.length} deleted ${bin.length === 1 ? "item" : "items"}`
+              : "Bin"
+          }
+        >
+          <BinIcon size={14} />
+          {!sidebarCollapsed && <span>Bin</span>}
         </button>
       </nav>
 

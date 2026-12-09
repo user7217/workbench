@@ -25,11 +25,16 @@ from workbench.server.writes import (
     WriteError,
     add_learning_item,
     add_project_item,
+    delete_learning_path,
+    delete_project,
     delete_project_item,
     dismiss_suggestion,
     keep_suggestion,
     move_learning_item,
     move_project_item,
+    purge_bin_entry,
+    purge_expired_bin,
+    restore_bin_entry,
     set_project_parent,
     set_today,
     set_today_enabled,
@@ -68,6 +73,17 @@ def _allowed_hosts() -> list[str]:
     return [h.strip() for h in raw.split(",") if h.strip()]
 
 
+def _bin_retention_days() -> int:
+    """WORKBENCH_BIN_RETENTION_DAYS (whole days, 0 or more); 30 when unset or not a number."""
+    raw = os.environ.get("WORKBENCH_BIN_RETENTION_DAYS", "").strip()
+    try:
+        days = int(raw) if raw else 30
+    except ValueError:
+        logger.warning("WORKBENCH_BIN_RETENTION_DAYS=%r is not a number; using 30", raw)
+        return 30
+    return days if days >= 0 else 30
+
+
 async def _read_status_body(request: Request) -> Any:
     """Return body["status"] from a JSON object body, or raise 400."""
     body = await _read_json_object(request)
@@ -91,6 +107,7 @@ async def _run_body_write(
     """Shared handler for body-carrying writes: write_fn(state, *ids, body) -> snapshot.
 
     add_project_item/add_learning_item return (snapshot, item_id); the id is added to the response.
+    The bin writes return (snapshot, {extra response fields}).
     """
     _require_write_headers(request)
     body = await _read_json_object(request)
@@ -99,8 +116,10 @@ async def _run_body_write(
     except WriteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
     if isinstance(result, tuple):
-        snapshot, item_id = result
-        return _write_response(state, snapshot, item_id=item_id)
+        snapshot, extra = result
+        if isinstance(extra, dict):
+            return _write_response(state, snapshot, **extra)
+        return _write_response(state, snapshot, item_id=extra)
     return _write_response(state, result)
 
 
@@ -142,6 +161,7 @@ def create_app(
             github_owners=owners,
             github_read_token=gh_token,
             github_api_base=gh_base,
+            bin_retention_days=_bin_retention_days(),
         )
 
     interval = (
@@ -175,6 +195,16 @@ def create_app(
                     state.env,
                 )
 
+        def _purge_expired_quietly() -> None:
+            # Bin entries past purge_at are deleted for good; a failure waits for the next poll
+            try:
+                purged = purge_expired_bin(state)
+            except Exception as exc:
+                logger.warning("Could not purge expired bin entries: %s", exc)
+                return
+            if purged:
+                logger.info("Purged %d expired bin entries", purged)
+
         async def _poll_loop() -> None:
             last_gh_discovery = 0.0
             loop = asyncio.get_running_loop()
@@ -189,6 +219,7 @@ def create_app(
                 # One failed iteration must never end the loop, or the server silently stops syncing.
                 try:
                     await asyncio.to_thread(state.sync_once)
+                    await asyncio.to_thread(_purge_expired_quietly)
                     now = loop.time()
                     if state.github_owners and (now - last_gh_discovery) >= 86400:
                         last_gh_discovery = now
@@ -333,6 +364,24 @@ def create_app(
         project_id: str, suggestion_id: str, request: Request
     ) -> JSONResponse:
         return await _run_body_write(request, state, dismiss_suggestion, project_id, suggestion_id)
+
+    # The bin: delete moves a whole project / learning path folder to bin/ (links removed);
+    # restore moves it back (409 if the id is in use), purge deletes an entry for good
+    @app.post("/api/projects/{project_id}/delete")
+    async def post_project_delete(project_id: str, request: Request) -> JSONResponse:
+        return await _run_body_write(request, state, delete_project, project_id)
+
+    @app.post("/api/learning/{path_id}/delete")
+    async def post_learning_delete(path_id: str, request: Request) -> JSONResponse:
+        return await _run_body_write(request, state, delete_learning_path, path_id)
+
+    @app.post("/api/bin/{kind}/{entry}/restore")
+    async def post_bin_restore(kind: str, entry: str, request: Request) -> JSONResponse:
+        return await _run_body_write(request, state, restore_bin_entry, kind, entry)
+
+    @app.post("/api/bin/{kind}/{entry}/purge")
+    async def post_bin_purge(kind: str, entry: str, request: Request) -> JSONResponse:
+        return await _run_body_write(request, state, purge_bin_entry, kind, entry)
 
     # Today's Work: replaces the stored list of chosen roots (today.yaml); 403 while turned off
     @app.post("/api/today")

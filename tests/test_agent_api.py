@@ -276,6 +276,12 @@ def test_disallowed_writes_and_routes_are_rejected(agent_env) -> None:
         f"{L}/status",
         f"{L}/fields",
         f"{L}/items/aliasing/move",
+        # No bin on the agent socket: no delete, restore or purge
+        f"{P}/delete",
+        f"{L}/delete",
+        "/agent/v1/bin/project/demo-nested-rover--20261209T143005Z/restore",
+        "/agent/v1/bin/project/demo-nested-rover--20261209T143005Z/purge",
+        "/api/projects/demo-nested-rover/delete",
         "/agent/v1/today",
         "/agent/v1/today/enabled",
         "/agent/v1/sync",
