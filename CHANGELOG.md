@@ -6,6 +6,14 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+### Added
+
+- **Bin for deleted projects and learning paths:** `workbench delete <id>` (and the dashboard, `POST /api/projects/{id}/delete` / `POST /api/learning/{id}/delete`) moves a whole project or learning path folder to `bin/` in workbench-data in one commit, detaching child projects and removing `related_projects` and Today entries that name it. Entries are permanently deleted after `bin_retention_days` (`config.toml`) / `WORKBENCH_BIN_RETENTION_DAYS` (server), 30 by default, by the server's sync loop and by any CLI write, as their own `purge` commit. `workbench restore`, `workbench bin` and `workbench bin empty [--all]`, and `POST /api/bin/{kind}/{entry}/restore|purge`, restore, list and purge entries; the snapshot lists them under `bin`. Repos of a deleted project go on a permanent discovery ignore list (`bin/ignored-repos.yaml`) that `workbench restore` and `workbench link` take them off. New commit kinds `delete`, `restore` and `purge` (`workbench history --kind`). The claude.ai connector gets none of this. See docs/reference.md §8.
+
+### Changed
+
+- **Data format:** `bin/` is a new top-level folder of workbench-data. Older CLIs, servers and connectors reject it as a disallowed path, so update every install before deleting anything.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added

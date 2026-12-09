@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 import typer
 
+from workbench import bin as wbbin
 from workbench import edits
 from workbench.agents.hooks import mark_repo_seen
 from workbench.config import get_workbench_dir, load_local_config
@@ -32,7 +33,9 @@ from workbench.privacy import build_free_text_diff, run_llm_privacy_reviewer
 from workbench.semantic import check_semantic_diff
 from workbench.validate import (
     TODAY_FILE,
+    is_bin_path,
     validate_any_file,
+    validate_bin_file,
     validate_changed_paths,
     validate_data_repo,
     validate_learning_file,
@@ -161,6 +164,14 @@ def _push_worktree(
             # away is normal, so the removal and semantic guards below do not apply to it.
             if abs_path.exists():
                 all_errors.extend(validate_today_file(abs_path)[0].errors)
+            continue
+        if is_bin_path(rel_path):
+            # Moving into or out of the bin, and purging, removes files there by design;
+            # what is added gets a shape check (see workbench.bin)
+            if abs_path.exists():
+                vres = validate_bin_file(abs_path, rel_path)
+                all_errors.extend(vres.errors)
+                all_warnings.extend(vres.warnings)
             continue
         old_yaml_str = show_file_at_ref(wt_dir, base_ref, rel_path)
         old_plain: dict | None = None
@@ -308,6 +319,9 @@ def _push_worktree(
         typer.echo(f"Git commit error: {exc}", err=True)
         raise typer.Exit(code=2) from None
 
+    # 4b. Bin entries past their purge date go in a separate `purge` commit pushed with it
+    purged = _commit_expired_purge(wt_dir, cfg.bin_retention_days)
+
     # 5. Fetch + rebase onto origin/main + re-validate + push (retry push race up to 3 times)
     for attempt in range(3):
         try:
@@ -317,7 +331,15 @@ def _push_worktree(
             typer.echo(f"Git fetch error: {exc}", err=True)
             raise typer.Exit(code=2) from None
 
-        if not rebase_onto(wt_dir, target_ref=base_ref):
+        rebased = rebase_onto(wt_dir, target_ref=base_ref)
+        repo_val = validate_data_repo(wt_dir) if rebased else None
+        if purged and not (rebased and repo_val is not None and repo_val.ok):
+            # The purge must never fail the user's change: drop it and try once more without
+            purged = _drop_purge_commit(wt_dir, base_ref)
+            rebased = rebase_onto(wt_dir, target_ref=base_ref)
+            repo_val = validate_data_repo(wt_dir) if rebased else None
+
+        if not rebased:
             typer.echo(
                 f"Rebase conflict onto {base_ref}: rebase aborted and worktree kept at {wt_dir}. "
                 "Please run `workbench begin` again and reapply your changes.",
@@ -326,14 +348,17 @@ def _push_worktree(
             raise typer.Exit(code=1)
 
         # Re-validate full repo after rebase
-        repo_val = validate_data_repo(wt_dir)
+        assert repo_val is not None
         if not repo_val.ok:
             for err in repo_val.errors:
                 typer.echo(f"Post-rebase validation error: {err}", err=True)
             raise typer.Exit(code=1)
 
+        if purged and _commits_ahead(wt_dir, base_ref) < 2:
+            purged = 0  # the remote had already purged them: the rebase dropped the empty commit
+
         if push_head_to_branch(wt_dir, branch=cfg.branch):
-            commit_sha = get_head_commit(wt_dir, "HEAD") or commit_sha
+            commit_sha = get_head_commit(wt_dir, "HEAD~1" if purged else "HEAD") or commit_sha
             break
     else:
         typer.echo(
@@ -352,7 +377,53 @@ def _push_worktree(
         mark_repo_seen(Path.cwd())
     if announce:
         typer.echo(f"Pushed {commit_sha[:8]} to {cfg.branch}: {message}")
+    if purged:
+        noun = "entry" if purged == 1 else "entries"
+        typer.echo(f"Workbench: purged {purged} expired bin {noun}.", err=True)
     return commit_sha
+
+
+def _commit_expired_purge(wt_dir: Path, retention_days: int) -> int:
+    """Remove bin entries past purge_at and commit that as `purge: ...`; returns how many went.
+
+    Cheap when nothing expired (reads only bin/*/*/deleted.yaml). Never raises: a problem is
+    reported as a warning, the worktree is put back to the user's commit and 0 is returned.
+    """
+    try:
+        if not (wt_dir / wbbin.BIN_DIR).is_dir():
+            return 0
+        gone = wbbin.purge_expired(wt_dir, wbbin.utc_now())
+        if not gone:
+            return 0
+        commit_all(wt_dir, wbbin.purge_expired_message(len(gone), retention_days))
+        return len(gone)
+    except Exception as exc:
+        typer.echo(f"Warning: could not purge expired bin entries: {exc}", err=True)
+        run_git(["reset", "--hard", "HEAD"], cwd=wt_dir, check=False)
+        run_git(["clean", "-fd"], cwd=wt_dir, check=False)
+        return 0
+
+
+def _commits_ahead(wt_dir: Path, base_ref: str) -> int:
+    proc = run_git(["rev-list", "--count", f"{base_ref}..HEAD"], cwd=wt_dir, check=False)
+    try:
+        return int(proc.stdout.strip())
+    except ValueError:
+        return 0
+
+
+def _drop_purge_commit(wt_dir: Path, base_ref: str) -> int:
+    """Remove the purge commit (the last of the two on top of base_ref), warn, and return 0."""
+    typer.echo(
+        "Warning: skipped purging expired bin entries (it clashed with the remote); "
+        "the next write will try again.",
+        err=True,
+    )
+    # After a failed rebase HEAD is back on the original commits, after a successful one on
+    # the rebased ones; the purge commit is the last one unless the rebase dropped it as empty
+    if _commits_ahead(wt_dir, base_ref) >= 2:
+        run_git(["reset", "--hard", "HEAD~1"], cwd=wt_dir, check=False)
+    return 0
 
 
 def _open_fresh_worktree(prefix: str, entity_id: str) -> tuple[Path, Path]:

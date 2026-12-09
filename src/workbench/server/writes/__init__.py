@@ -6,6 +6,7 @@ validates it (structure, privacy, semantic diff against origin), commits, and pu
 up to three fetch/rebase/validate/push attempts before resyncing. The Today's Work list
 (`set_today`) and its on/off switch (`set_today_enabled`) run the same worktree transaction
 (`_run_transaction`) on today.yaml, without the semantic diff: entries leaving that list is normal.
+The bin writes (`bin`) move whole project or learning path folders through the same transaction.
 """
 
 from __future__ import annotations
@@ -15,6 +16,13 @@ from workbench.server.writes._transaction import (
     LearningWriteError,
     WriteError,
     WriteKind,
+)
+from workbench.server.writes.bin import (
+    delete_learning_path,
+    delete_project,
+    purge_bin_entry,
+    purge_expired_bin,
+    restore_bin_entry,
 )
 from workbench.server.writes.fields import (
     update_learning_fields,
@@ -49,11 +57,16 @@ __all__ = [
     "add_learning_item",
     "add_project_item",
     "add_suggestion",
+    "delete_learning_path",
+    "delete_project",
     "delete_project_item",
     "dismiss_suggestion",
     "keep_suggestion",
     "move_learning_item",
     "move_project_item",
+    "purge_bin_entry",
+    "purge_expired_bin",
+    "restore_bin_entry",
     "set_project_parent",
     "set_today",
     "set_today_enabled",

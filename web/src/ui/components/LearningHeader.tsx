@@ -1,8 +1,9 @@
 /**
- * The learning path header of the centre pane: editable name and description, status pill,
- * related projects and the topic selector strip.
+ * The learning path header of the centre pane: editable name and description, "Move to bin…",
+ * status pill, related projects and the topic selector strip.
  */
 import { useWorkbench, ENTITY_STATUSES, pendingKeys, type LearningPath } from "@workbench-core";
+import { MoveToBinButton } from "./BinControls";
 import { EditableField } from "./Editing";
 import { StatusMenu } from "./StatusMenu";
 import { TodayToggle } from "./TodayToggle";
@@ -31,6 +32,9 @@ export function LearningHeader({ learningPath: activeLp }: { learningPath: Learn
           >
             <h1 className="detail-title">{activeLp.name}</h1>
           </EditableField>
+          <div className="header-tools-row">
+            <MoveToBinButton kind="learning" id={activeLp.id} name={activeLp.name} />
+          </div>
         </div>
         <div className="header-status-control">
           <TodayToggle

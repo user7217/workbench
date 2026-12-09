@@ -32,6 +32,8 @@ class WorkbenchLocalConfig:
     # workbench-update skill), "headless" (a background agent does it, see updater.py) or "off"
     update_mode: Literal["session", "headless", "off"] = "session"
     updater_command: str = DEFAULT_UPDATER_COMMAND
+    # Days a deleted project or learning path stays in the bin; sets purge_at at delete time
+    bin_retention_days: int = 30
 
     def to_toml(self) -> str:
         def _fmt_str(s: str) -> str:
@@ -52,6 +54,7 @@ class WorkbenchLocalConfig:
             f"github_api_base = {_fmt_str(self.github_api_base)}",
             f"update_mode = {_fmt_str(self.update_mode)}",
             f"updater_command = {_fmt_str(self.updater_command)}",
+            f"bin_retention_days = {self.bin_retention_days}",
         ]
         return "\n".join(lines) + "\n"
 
@@ -83,6 +86,9 @@ def load_local_config(
     review_mode = data.get("privacy_review", "off")
     if review_mode not in ("auto", "required", "off"):
         review_mode = "off"
+    retention = data.get("bin_retention_days", 30)
+    if isinstance(retention, bool) or not isinstance(retention, int) or retention < 0:
+        retention = 30
     update_mode = data.get("update_mode", "session")
     if update_mode not in ("session", "headless", "off"):
         update_mode = "session"
@@ -97,6 +103,7 @@ def load_local_config(
         github_api_base=str(data.get("github_api_base", "https://api.github.com")),
         update_mode=update_mode,
         updater_command=str(data.get("updater_command", DEFAULT_UPDATER_COMMAND)),
+        bin_retention_days=retention,
     )
 
 

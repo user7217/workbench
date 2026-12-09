@@ -10,13 +10,17 @@
  * `pendingKeys.structure(projectId)`, POST, and adopt the server's snapshot (ids, positions and
  * validation are the server's call); on failure nothing changed locally and `lastError` says why.
  * Suggestion keep/dismiss are optimistic only for the inbox (the row disappears at once); the new
- * tree item of a keep comes from the server's snapshot.
+ * tree item of a keep comes from the server's snapshot. Bin writes (move a project / learning path
+ * to the bin, restore, delete now) are server-authoritative like structure edits; when a server
+ * answers without a snapshot the store re-fetches it.
  */
 import type { Project, Suggestion } from "../types/project";
 import type { LearningPath, Topic, Subtopic } from "../types/learning";
 import {
+  ApiError,
   EMPTY_SNAPSHOT,
   EMPTY_SYNC_STATUS,
+  binUrls,
   defaultApi,
   fieldUrls,
   statusUrls,
@@ -26,6 +30,8 @@ import {
   todayBody,
   todayEnabledUrl,
   todayUrl,
+  type BinEntry,
+  type BinKind,
   type SnapshotData,
   type SyncStatus,
   type WorkbenchApi,
@@ -72,6 +78,7 @@ import {
   type TextFieldPatch,
   type TreeGroup,
 } from "./derive";
+import { binOf, binRetentionDays } from "./bin";
 import type { EntityStatus, ItemStatus, LearningItemStatus } from "./statuses";
 import {
   buildTodayPlan,
@@ -97,6 +104,7 @@ export type Route =
   | { page: "today" }
   | { page: "building" }
   | { page: "learning" }
+  | { page: "bin" }
   | { page: "project"; id: string }
   | { page: "learning-path"; id: string };
 
@@ -132,6 +140,8 @@ export interface WorkbenchError {
   message: string;
   /** The server's reason alone (its `detail`), e.g. why a delete was refused. */
   detail?: string;
+  /** HTTP status of the refusal when the server answered (e.g. 409 = conflict), else undefined. */
+  status?: number;
   /** Increments on every new error, so a look can re-show the same message. */
   seq: number;
 }
@@ -175,7 +185,35 @@ export const pendingKeys = {
   today: "today",
   /** A save of the Today's Work on/off switch is in flight. */
   todayEnabled: "today-enabled",
+  /** Moving an active project / learning path to the bin. */
+  binDelete: (kind: BinKind, id: string) => `bin-delete:${kind}:${id}`,
+  /** A restore or delete-now of one bin entry. */
+  binEntry: (kind: BinKind, entry: string) => `bin-entry:${kind}:${entry}`,
 };
+
+/** What a move to the bin did, for a confirmation with Undo. */
+export interface BinMove {
+  kind: BinKind;
+  id: string;
+  /** The bin entry to restore (null when the server did not say and the snapshot lacks it). */
+  entry: string | null;
+  /** When it is deleted permanently (ISO 8601), if the server said. */
+  purgeAt: string | null;
+  /** Child projects that were detached. */
+  detached: string[];
+}
+
+/** The project / learning path a restore brought back. */
+export interface BinRestore {
+  kind: BinKind;
+  id: string;
+}
+
+/** The id part of a bin entry name (`<id>--<UTC stamp>`). */
+export function binEntryId(entry: string): string {
+  const cut = entry.lastIndexOf("--");
+  return cut > 0 ? entry.slice(0, cut) : entry;
+}
 
 // Text-field shapes accepted by the fields endpoints. "" removes an optional field; name can't be "".
 export interface ProjectFields {
@@ -406,6 +444,10 @@ export interface WorkbenchView extends ProjectIndexes {
   todayPlan: (keepDone?: ReadonlySet<string>) => TodayPlan;
   /** Whether this exact root is on Today's Work. */
   isInToday: (entry: TodayEntry) => boolean;
+  /** Deleted projects and learning paths in the bin, newest first ([] on older servers). */
+  bin: BinEntry[];
+  /** How many days a new delete is likely to stay in the bin (see `binRetentionDays`). */
+  binRetentionDays: number;
 }
 
 const viewCache = new WeakMap<WorkbenchState, WorkbenchView>();
@@ -454,6 +496,7 @@ export function selectView(state: WorkbenchState): WorkbenchView {
       : null;
   const activeLearningItem: Topic | Subtopic | null = activeLearningEntry?.item ?? activeTopic;
 
+  const bin = binOf(snapshot);
   const view: WorkbenchView = {
     ...indexes,
     query,
@@ -511,6 +554,8 @@ export function selectView(state: WorkbenchState): WorkbenchView {
     today,
     todayPlan: (keepDone) => buildTodayPlan(snapshot, childIndex, keepDone),
     isInToday: (entry) => hasEntry(today, entry),
+    bin,
+    binRetentionDays: binRetentionDays(bin),
   };
   viewCache.set(state, view);
   return view;
@@ -628,6 +673,20 @@ export interface WorkbenchActions {
    * is kept while it is off. Resolves true on success or when nothing changed.
    */
   setTodayEnabled: (on: boolean) => Promise<boolean>;
+  /**
+   * Move a project to the bin with every file in it (not optimistic). Its child projects are
+   * detached, and a page showing it goes Home. Resolves to what was moved, or null on failure.
+   */
+  deleteProject: (projectId: string) => Promise<BinMove | null>;
+  /** Move a learning path to the bin (not optimistic); a page showing it goes Home. */
+  deleteLearningPath: (pathId: string) => Promise<BinMove | null>;
+  /**
+   * Move a bin entry back (not optimistic). Refused with 409 (`lastError.status`) while an active
+   * project / learning path has the same id. Resolves to what came back, or null on failure.
+   */
+  restoreFromBin: (kind: BinKind, entry: string) => Promise<BinRestore | null>;
+  /** Delete a bin entry permanently now (not optimistic). */
+  purgeFromBin: (kind: BinKind, entry: string) => Promise<boolean>;
   /** The shared "apply locally, POST, adopt server result, revert on failure" pattern. */
   optimisticWrite: (write: OptimisticWrite) => Promise<boolean>;
 }
@@ -827,11 +886,14 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
       return { ...s, pending };
     });
 
-  const setError = (message: string, detail?: string) =>
-    setState((s) => ({ ...s, lastError: { message, detail, seq: ++errorSeq } }));
+  const setError = (message: string, detail?: string, status?: number) =>
+    setState((s) => ({ ...s, lastError: { message, detail, status, seq: ++errorSeq } }));
 
   const errorDetail = (err: unknown) =>
     err instanceof Error && err.message ? err.message : undefined;
+
+  const errorStatus = (err: unknown) =>
+    err instanceof ApiError && err.status > 0 ? err.status : undefined;
 
   const adopt = (result: WriteResult) =>
     setState((s) => ({
@@ -1014,15 +1076,11 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
 
   // --- Structure (server-authoritative) ---
 
-  /**
-   * Mark a structure key (a project's, by default), POST, adopt the server snapshot; null on
-   * failure (lastError set).
-   */
-  const structureWrite = async (
-    projectId: string,
+  /** Mark `key`, POST, adopt the server snapshot; null on failure (lastError set). */
+  const serverWrite = async (
+    key: string,
     request: (a: WorkbenchApi) => Promise<WriteResult>,
     failureMessage: string,
-    key: string = pendingKeys.structure(projectId),
   ): Promise<WriteResult | null> => {
     if (state.pending[key]) return null;
     setPending(key, true);
@@ -1032,12 +1090,20 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
       return result;
     } catch (err) {
       const detail = errorDetail(err);
-      setError(`${failureMessage}${detail ? ` ${detail}` : ""}`, detail);
+      setError(`${failureMessage}${detail ? ` ${detail}` : ""}`, detail, errorStatus(err));
       return null;
     } finally {
       setPending(key, false);
     }
   };
+
+  /** A structure edit: serverWrite under a structure key (the project's, by default). */
+  const structureWrite = (
+    projectId: string,
+    request: (a: WorkbenchApi) => Promise<WriteResult>,
+    failureMessage: string,
+    key: string = pendingKeys.structure(projectId),
+  ): Promise<WriteResult | null> => serverWrite(key, request, failureMessage);
 
   const addItem: WorkbenchActions["addItem"] = async (projectId, input) => {
     const result = await structureWrite(
@@ -1165,6 +1231,65 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
       suggestionId,
       suggestionUrls.dismiss(projectId, suggestionId),
       "Could not dismiss suggestion — it is back in the inbox.",
+    )) !== null;
+
+  // --- Bin (server-authoritative) ---
+
+  /** serverWrite, then re-fetch when the server's answer carried no snapshot. */
+  const binWrite = async (
+    key: string,
+    request: (a: WorkbenchApi) => Promise<WriteResult>,
+    failureMessage: string,
+  ): Promise<WriteResult | null> => {
+    const result = await serverWrite(key, request, failureMessage);
+    if (result && !result.snapshot) await refresh();
+    return result;
+  };
+
+  const moveToBin = async (kind: BinKind, id: string, url: string): Promise<BinMove | null> => {
+    const what = kind === "project" ? "project" : "learning path";
+    const result = await binWrite(
+      pendingKeys.binDelete(kind, id),
+      (a) => a.postJson(url, { confirm: true }),
+      `Could not move the ${what} to the bin.`,
+    );
+    if (!result) return null;
+    // A page showing what was deleted has nothing left to show
+    const page = kind === "project" ? "project" : "learning-path";
+    setState((s) =>
+      s.route.page === page && s.route.id === id ? { ...s, route: { page: "home" } } : s,
+    );
+    const stored = binOf(state.snapshot).find((e) => e.kind === kind && e.id === id);
+    return {
+      kind,
+      id,
+      entry: result.entry ?? stored?.entry ?? null,
+      purgeAt: result.purge_at ?? stored?.purge_at ?? null,
+      detached: result.detached ?? stored?.detached ?? [],
+    };
+  };
+
+  const deleteProject: WorkbenchActions["deleteProject"] = (projectId) =>
+    moveToBin("project", projectId, binUrls.deleteProject(projectId));
+
+  const deleteLearningPath: WorkbenchActions["deleteLearningPath"] = (pathId) =>
+    moveToBin("learning", pathId, binUrls.deleteLearning(pathId));
+
+  const restoreFromBin: WorkbenchActions["restoreFromBin"] = async (kind, entry) => {
+    const result = await binWrite(
+      pendingKeys.binEntry(kind, entry),
+      (a) => a.postJson(binUrls.restore(kind, entry), {}),
+      "Could not restore from the bin.",
+    );
+    if (!result) return null;
+    return { kind: result.kind ?? kind, id: result.id ?? binEntryId(entry) };
+  };
+
+  const purgeFromBin: WorkbenchActions["purgeFromBin"] = async (kind, entry) =>
+    (await binWrite(
+      pendingKeys.binEntry(kind, entry),
+      (a) => a.postJson(binUrls.purge(kind, entry), { confirm: true }),
+      "Could not delete from the bin.",
     )) !== null;
 
   // Today's Work changes come in bursts (several topics added one after another), and each save
@@ -1338,6 +1463,10 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     removeFromToday,
     setTodayEntries,
     setTodayEnabled,
+    deleteProject,
+    deleteLearningPath,
+    restoreFromBin,
+    purgeFromBin,
     dismissError: () => setState((s) => (s.lastError ? { ...s, lastError: null } : s)),
     optimisticWrite,
   };
@@ -1359,4 +1488,4 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
   };
 }
 
-export type { SnapshotData, SyncStatus, WriteResult, WorkbenchApi };
+export type { BinEntry, BinKind, SnapshotData, SyncStatus, WriteResult, WorkbenchApi };

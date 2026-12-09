@@ -20,8 +20,34 @@ export interface SnapshotData {
    * Older servers omit it.
    */
   today?: TodayData;
+  /**
+   * Deleted projects and learning paths waiting in the bin, newest first. Older servers omit it
+   * (read it through `binOf`).
+   */
+  bin?: BinEntry[];
   commit: string | null;
   synced_at: string | null;
+}
+
+/** What can be moved to the bin: a project or a learning path. */
+export type BinKind = "project" | "learning";
+
+/** One deleted project or learning path in the bin (`bin/<kind>/<entry>/deleted.yaml`). */
+export interface BinEntry {
+  kind: BinKind;
+  /** Folder name in the bin, `<id>--<UTC stamp>`; the key for restore and purge. */
+  entry: string;
+  id: string;
+  /** Display name at delete time. */
+  name: string;
+  /** ISO 8601 (UTC). */
+  deleted_at: string;
+  /** When it is deleted permanently, ISO 8601 (UTC). */
+  purge_at: string;
+  /** Whole days left before purge, as of the snapshot. */
+  days_left: number;
+  /** Child projects that were detached by the delete (informational). */
+  detached?: string[];
 }
 
 export interface SyncStatus {
@@ -44,6 +70,25 @@ export interface WriteResult {
    * or a suggestion keep.
    */
   item_id?: string;
+  /** Bin entry created by a project / learning path delete. */
+  entry?: string;
+  /** When that bin entry is deleted permanently (ISO 8601). */
+  purge_at?: string;
+  /** Child projects detached by a project delete. */
+  detached?: string[];
+  /** Kind and id of what a bin restore brought back. */
+  kind?: BinKind;
+  id?: string;
+}
+
+/** A failed write: the server's `detail` as the message, plus the HTTP status (0 = no response). */
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
 }
 
 export const EMPTY_SNAPSHOT: SnapshotData = {
@@ -78,8 +123,9 @@ export async function postJson(url: string, body: unknown): Promise<WriteResult>
     // Non-JSON body (e.g. proxy error page)
   }
   if (!resp.ok) {
-    throw new Error(
+    throw new ApiError(
       typeof data?.detail === "string" ? data.detail : `Server responded ${resp.status}`,
+      resp.status,
     );
   }
   return data ?? {};
@@ -163,6 +209,18 @@ export const suggestionUrls = {
     `/api/projects/${enc(projectId)}/suggestions/${enc(suggestionId)}/keep`,
   dismiss: (projectId: string, suggestionId: string) =>
     `/api/projects/${enc(projectId)}/suggestions/${enc(suggestionId)}/dismiss`,
+};
+
+/**
+ * Bin endpoints. Deletes move a whole project / learning path into the bin (body `{confirm: true}`);
+ * restore (body `{}`) moves an entry back and is refused with 409 while an active one has the id;
+ * purge (body `{confirm: true}`) deletes an entry permanently now.
+ */
+export const binUrls = {
+  deleteProject: (projectId: string) => `/api/projects/${enc(projectId)}/delete`,
+  deleteLearning: (pathId: string) => `/api/learning/${enc(pathId)}/delete`,
+  restore: (kind: BinKind, entry: string) => `/api/bin/${enc(kind)}/${enc(entry)}/restore`,
+  purge: (kind: BinKind, entry: string) => `/api/bin/${enc(kind)}/${enc(entry)}/purge`,
 };
 
 /** Today's Work: one endpoint that replaces the stored list (refused with 403 while turned off). */

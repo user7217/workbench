@@ -12,6 +12,7 @@ import typer
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from workbench import commitmsg, edits
+from workbench.bin import remove_ignored_repos
 from workbench.cli._common import (
     _get_data_repo_dir,
     _load_all_projects,
@@ -527,12 +528,16 @@ def cmd_link(
         shutil.rmtree(wt_dir / "projects" / stub_id)
         typer.echo(f"Removing empty discovered project '{stub_id}' (it claimed this repo).")
 
+    # Linking a repo by hand takes it off the discovery ignore list of deleted projects
+    unignored = remove_ignored_repos(wt_dir, [(root_commit, github_slug)])
+
     _push_worktree(
         wt_dir,
         commitmsg.build_message(
             "link",
             f"add repo {repo_name[:80]}"
-            + (f", remove empty {', '.join(stubs_to_remove)}" if stubs_to_remove else ""),
+            + (f", remove empty {', '.join(stubs_to_remove)}" if stubs_to_remove else "")
+            + (", stop ignoring it in discovery" if unignored else ""),
             project_id,
         ),
         allow_removals=bool(stubs_to_remove),
