@@ -6,6 +6,8 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
 ### Added
 
 - **Bin for deleted projects and learning paths:** `workbench delete <id>` (and the dashboard, `POST /api/projects/{id}/delete` / `POST /api/learning/{id}/delete`) moves a whole project or learning path folder to `bin/` in workbench-data in one commit, detaching child projects and removing `related_projects` and Today entries that name it. Entries are permanently deleted after `bin_retention_days` (`config.toml`) / `WORKBENCH_BIN_RETENTION_DAYS` (server), 30 by default, by the server's sync loop and by any CLI write, as their own `purge` commit. `workbench restore`, `workbench bin` and `workbench bin empty [--all]`, and `POST /api/bin/{kind}/{entry}/restore|purge`, restore, list and purge entries; the snapshot lists them under `bin`. Repos of a deleted project go on a permanent discovery ignore list (`bin/ignored-repos.yaml`) that `workbench restore` and `workbench link` take them off. New commit kinds `delete`, `restore` and `purge` (`workbench history --kind`). The claude.ai connector gets none of this. See docs/reference.md §8.
@@ -129,7 +131,8 @@ The first release. Everything below is new.
 - **Security:** write endpoints require `X-Workbench: 1` and JSON; a server listening on localhost rejects other `Host` names, blocking DNS rebinding.
 - **Releases:** one version number for the Python package, web UI and desktop app (`scripts/version.py`), this changelog, and a release workflow that builds the `.dmg`, the wheel and sdist, and the Docker image for each `v*` tag.
 
-[Unreleased]: https://github.com/user7217/workbench/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/user7217/workbench/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/user7217/workbench/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/user7217/workbench/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/user7217/workbench/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/user7217/workbench/compare/v0.2.3...v0.3.0
