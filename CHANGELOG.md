@@ -6,6 +6,12 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+### Changed
+
+- **Projects and learning paths are ordered by last change:** the sidebar and the Building and Learning navigation list the most recently changed one first, and opening Building or Learning shows that one instead of the first in the list.
+- **Details open under the selected item:** the study-item and component detail boxes appear below the selected row in the Contents panel instead of at the top.
+- **Long lists fold on the map:** a phase, topic or item with more than 5 parts shows the first 3 and a "+N more" node; clicking it shows the rest, and selecting a hidden part shows it.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added

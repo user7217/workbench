@@ -66,7 +66,6 @@ import {
   normalizeQuery,
   projectTree,
   readTextFields,
-  sortByName,
   sortByRecent,
   withItemStatus,
   withLearningItemStatus,
@@ -372,13 +371,13 @@ export interface WorkbenchView extends ProjectIndexes {
   filteredLearning: LearningPath[];
   /** Matching projects that are listed (child projects only while active, unless searching). Includes archived. */
   listedProjects: Project[];
-  /** listedProjects ordered most recently changed first (for Home cards). */
+  /** listedProjects ordered most recently changed first (Home cards, navigation). */
   recentProjects: Project[];
-  /** filteredLearning ordered most recently changed first (for Home cards). */
+  /** filteredLearning ordered most recently changed first (Home cards, navigation). */
   recentLearning: LearningPath[];
-  /** Sidebar shortcuts: listed, non-archived projects (ignores the search). */
+  /** Sidebar shortcuts: listed, non-archived projects, most recently changed first (ignores search). */
   sidebarProjects: Project[];
-  /** Sidebar shortcuts: non-archived learning paths (ignores the search). */
+  /** Sidebar shortcuts: non-archived learning paths, most recently changed first (ignores search). */
   sidebarLearning: LearningPath[];
 
   /** Project shown on the Building/project page (route id, else first listed non-archived, else first). */
@@ -470,10 +469,12 @@ export function selectView(state: WorkbenchState): WorkbenchView {
   );
 
   const requestedProjectId = route.page === "project" ? route.id : undefined;
+  // Projects are listed most recently changed first; with none asked for, the newest opens
+  const recentProjects = sortByRecent(listedProjects, snapshot.updated_at?.projects);
   const activeProject =
     snapshot.projects.find((p) => p.id === requestedProjectId) ||
-    listedProjects.find((p) => p.status !== "archived") ||
-    snapshot.projects[0];
+    recentProjects.find((p) => p.status !== "archived") ||
+    sortByRecent(snapshot.projects, snapshot.updated_at?.projects)[0];
   const groups = activeProject ? getProjectGroups(activeProject) : [];
   const activePhase = groups.find((ph) => ph.id === selection.phaseId) || groups[0] || null;
   const activeComps = activeProject
@@ -484,10 +485,13 @@ export function selectView(state: WorkbenchState): WorkbenchView {
     : null;
 
   const requestedPathId = route.page === "learning-path" ? route.id : undefined;
+  // Learning paths are listed most recently changed first; with none asked for, the newest opens
+  const recentLearning = sortByRecent(filteredLearning, snapshot.updated_at?.learning);
   const activeLearningPath =
     snapshot.learning.find((l) => l.id === requestedPathId) ||
-    filteredLearning[0] ||
-    snapshot.learning[0];
+    recentLearning.find((l) => l.status !== "archived") ||
+    recentLearning[0] ||
+    sortByRecent(snapshot.learning, snapshot.updated_at?.learning)[0];
   const topics = activeLearningPath?.topics || [];
   const activeTopic = topics.find((t) => t.id === selection.topicId) || topics[0] || null;
   const activeLearningEntry =
@@ -504,14 +508,18 @@ export function selectView(state: WorkbenchState): WorkbenchView {
     filteredProjects,
     filteredLearning,
     listedProjects,
-    recentProjects: sortByRecent(listedProjects, snapshot.updated_at?.projects),
-    recentLearning: sortByRecent(filteredLearning, snapshot.updated_at?.learning),
-    sidebarProjects: sortByName(
+    recentProjects,
+    recentLearning,
+    sidebarProjects: sortByRecent(
       snapshot.projects.filter(
         (p) => p.status !== "archived" && isListedProject(p, projectsById, false),
       ),
+      snapshot.updated_at?.projects,
     ),
-    sidebarLearning: sortByName(snapshot.learning.filter((l) => l.status !== "archived")),
+    sidebarLearning: sortByRecent(
+      snapshot.learning.filter((l) => l.status !== "archived"),
+      snapshot.updated_at?.learning,
+    ),
     activeProject,
     activePhase,
     activeComponent,

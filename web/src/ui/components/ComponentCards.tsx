@@ -15,6 +15,7 @@ import {
 import { useLook } from "../lookState";
 import { ChildProjectRows } from "./ChildProjects";
 import { ItemStatusMenu } from "./ItemStatusMenu";
+import { ComponentInspector } from "./Inspector";
 import { StatusNodeGlyph } from "./status";
 import { revealId } from "../revealSelection";
 
@@ -176,6 +177,8 @@ export function CentreComp({
           )}
         </div>
       </div>
+
+      {isCompSelected && <ComponentInspector project={activeProject!} />}
 
       {/* LEVEL 3: Individual Items shown only when explicitly requested */}
       {isItemsOpen && childItems.length > 0 && (

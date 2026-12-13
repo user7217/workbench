@@ -9,6 +9,7 @@ import {
   type LearningPath,
 } from "@workbench-core";
 import { AddItemInline } from "./Editing";
+import { LearningItemInspector } from "./Inspector";
 import { LearningItemStatusMenu } from "./ItemStatusMenu";
 import { LearningCentreSub } from "./LearningSubtopicCards";
 import { revealId } from "../revealSelection";
@@ -52,6 +53,8 @@ export function LearningTopicList({ learningPath: activeLp }: { learningPath: Le
                 {topDesc && <span className="tier-1-phase-summary">{topDesc}</span>}
               </div>
             </div>
+
+            {wb.activeLearningItem?.id === top.id && <LearningItemInspector />}
 
             {subs.length > 0 && (
               <div className="tier-2-subtopics-Indent">

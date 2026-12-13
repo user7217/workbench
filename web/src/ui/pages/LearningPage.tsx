@@ -1,10 +1,10 @@
 /**
  * The learning workspace ("learning" / "learning-path" routes): navigation tree, the selected
- * path's contents with the study-item inspector, and the curriculum map with its context panel.
+ * path's contents (the study-item inspector sits under the selected row), and the curriculum map
+ * with its context panel.
  */
 import { useWorkbench, pendingKeys } from "@workbench-core";
 import { AddItemInline } from "../components/Editing";
-import { LearningItemInspector } from "../components/Inspector";
 import { LearningHeader } from "../components/LearningHeader";
 import { LearningNavPanel } from "../components/LearningNavPanel";
 import { LearningTopicList } from "../components/LearningTopicList";
@@ -60,8 +60,6 @@ export function LearningPage() {
         {activeLp ? (
           <div className="panel-independent-scroll" data-testid={`learning-page-${activeLp.id}`}>
             <LearningHeader learningPath={activeLp} />
-
-            <LearningItemInspector />
 
             <LearningTopicList learningPath={activeLp} />
             <AddItemInline

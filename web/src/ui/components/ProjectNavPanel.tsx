@@ -133,7 +133,7 @@ export function ProjectNavPanel() {
     setShowArchived,
     isExpanded: expandedIn,
     setExpanded,
-    listedProjects,
+    recentProjects,
     childProjectsAt,
     selectProject,
     activeProject,
@@ -142,7 +142,7 @@ export function ProjectNavPanel() {
   const { panelWidths, isCustomPanelWidths, resetPanelWidths, mobilePanel } = useLook();
   const selectedComponentId = selection.componentId;
   // Same visibility rule as Home: non-active child projects are listed inside their parent
-  const navProjects = listedProjects;
+  const navProjects = recentProjects;
   const activeProjectId = activeProject?.id || "";
   const usesPhases = activeProject ? projectUsesPhases(activeProject) : true;
 
