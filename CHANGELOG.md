@@ -6,6 +6,8 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-14
+
 ### Changed
 
 - **Projects and learning paths are ordered by last change:** the sidebar and the Building and Learning navigation list the most recently changed one first, and opening Building or Learning shows that one instead of the first in the list.
@@ -137,7 +139,8 @@ The first release. Everything below is new.
 - **Security:** write endpoints require `X-Workbench: 1` and JSON; a server listening on localhost rejects other `Host` names, blocking DNS rebinding.
 - **Releases:** one version number for the Python package, web UI and desktop app (`scripts/version.py`), this changelog, and a release workflow that builds the `.dmg`, the wheel and sdist, and the Docker image for each `v*` tag.
 
-[Unreleased]: https://github.com/user7217/workbench/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/user7217/workbench/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/user7217/workbench/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/user7217/workbench/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/user7217/workbench/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/user7217/workbench/compare/v0.3.0...v0.4.0
