@@ -10,7 +10,6 @@ import {
 } from "@workbench-core";
 import { useEffect } from "react";
 import { AddItemInline } from "../components/Editing";
-import { ComponentInspector } from "../components/Inspector";
 import { PanelResizer } from "../components/PanelResizer";
 import { PanelTabs } from "../components/PanelTabs";
 import { PhaseList } from "../components/PhaseList";
@@ -86,8 +85,6 @@ export function ProjectPage() {
             data-testid={`project-page-${activeProject.id}`}
           >
             <ProjectHeader project={activeProject} />
-
-            <ComponentInspector project={activeProject} />
 
             {isEmptyDiscovered ? (
               <div className="empty-discovered-card" data-testid="empty-discovered-state">

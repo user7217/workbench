@@ -519,6 +519,33 @@ function ComponentCardNode({
   );
 }
 
+/** The folded-away end of a long list; clicking it (see handleNodeClick) shows or hides the rest. */
+function MoreNode({ data }: { data: { hidden: number } }) {
+  return (
+    <div
+      data-testid="visual-node-more"
+      title={data.hidden > 0 ? `Show ${data.hidden} more` : "Show only the first few"}
+      style={{
+        width: COMP_W,
+        height: 34,
+        border: "1px dashed var(--border)",
+        borderRadius: 8,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: "var(--accent-bright)",
+        fontSize: 12,
+        fontWeight: 600,
+        boxSizing: "border-box",
+        cursor: "pointer",
+      }}
+    >
+      <Handle type="target" position={Position.Left} style={{ ...HIDDEN_HANDLE, left: 0 }} />
+      {data.hidden > 0 ? `+${data.hidden} more` : "Show less"}
+    </div>
+  );
+}
+
 /** A child project sitting under a phase or component: its own build, opened on click. */
 function ChildProjectNode({
   data,
@@ -626,6 +653,7 @@ const nodeTypes = {
   rootNode: RootCardNode,
   phaseGroup: PhaseGroupNode,
   componentNode: ComponentCardNode,
+  moreNode: MoreNode,
 };
 
 interface VisualGraphProps {
@@ -667,6 +695,16 @@ const RAIL_OFFSET = COL_GAP / 2; // a column's rail runs this far left of the co
 const PHASE_GAP = 30; // between two phases stacked in one column
 const PHASE_TO_PARTS = 8;
 const ELBOW_X = 14; // where a parent's connector leaves its bottom edge, from its left side
+// A list of more than MAX_PARTS parts shows the first SHOWN_PARTS and a "+N more" node
+const MAX_PARTS = 5;
+const SHOWN_PARTS = 3;
+const MORE_PREFIX = "more:"; // node id and fold key of that node: "more:<parent's fold key>"
+
+/** A folded-away tail of a list (or, once opened, the way to fold it again). */
+interface MoreParts {
+  key: string;
+  hidden: number; // 0 = the list is shown in full
+}
 
 // Horizontal layout: the project on the left, then a column of phases, then one column per nested
 // level of parts, with lines flowing left to right. Node sizes are the same as in the vertical one.
@@ -697,12 +735,16 @@ function foldableKeys(groups: MapGroup[]): { key: string; isProject: boolean }[]
           key: item.id,
           isProject: Boolean(item.isProject) || item.id.startsWith(PROJECT_NODE_PREFIX),
         });
+        if (item.children.length > MAX_PARTS)
+          out.push({ key: `${MORE_PREFIX}${item.id}`, isProject: false });
         walk(item.children);
       }
     }
   };
   for (const g of groups) {
     if (g.children?.length) out.push({ key: `phase:${g.id}`, isProject: false });
+    if ((g.children?.length ?? 0) > MAX_PARTS)
+      out.push({ key: `${MORE_PREFIX}phase:${g.id}`, isProject: false });
     walk(g.children ?? []);
   }
   return out;
@@ -737,6 +779,7 @@ const NODE_SIZE: Record<string, { w: number; h: number }> = {
   rootNode: { w: ROOT_MIN_W, h: ROOT_H },
   phaseGroup: { w: PHASE_W, h: PHASE_H },
   componentNode: { w: COMP_W, h: 34 },
+  moreNode: { w: COMP_W, h: 34 },
   childProject: { w: COMP_W, h: 34 },
 };
 
@@ -876,6 +919,48 @@ function mapBuilder(input: MapInput, layout: MapLayout) {
     return open;
   };
 
+  /**
+   * Which of a parent's parts go on the map. A long list shows its first few, unless the user
+   * opened the rest or one of them is selected (or on the way to it, or in focus).
+   */
+  const foldList = (parentKey: string, kids: MapItem[]) => {
+    if (kids.length <= MAX_PARTS) return { shown: kids, more: null };
+    const key = `${MORE_PREFIX}${parentKey}`;
+    const rest = kids.slice(SHOWN_PARTS);
+    const needed = rest.some(
+      (k) =>
+        selectedPath.has(k.id) ||
+        focusOpen.has(k.id) ||
+        (input.focusIds !== undefined &&
+          !dimmed(
+            k.isProject ? k.id.slice(PROJECT_NODE_PREFIX.length) : (k.foreign?.itemId ?? k.id),
+          )),
+    );
+    if (needed) return { shown: kids, more: null };
+    if (toggled[key]) return { shown: kids, more: { key, hidden: 0 } };
+    return { shown: kids.slice(0, SHOWN_PARTS), more: { key, hidden: rest.length } };
+  };
+
+  /** The "+N more" (or "Show less") node at `position`, and the line into it from `sourceId`. */
+  const addMore = (more: MoreParts, position: { x: number; y: number }, sourceId: string) => {
+    const dim = input.focusIds !== undefined ? DIMMED : undefined;
+    nodes.push({
+      id: more.key,
+      type: "moreNode",
+      className: dim,
+      position,
+      data: { hidden: more.hidden },
+    });
+    edges.push({
+      id: `e:${sourceId}->${more.key}`,
+      source: sourceId,
+      target: more.key,
+      type: partEdgeType,
+      className: dim,
+      style: EDGE_STYLE(false, false),
+    });
+  };
+
   const isPhaseSelected = (grp: MapGroup) =>
     selectedId === grp.id || selectedPhaseId === grp.id || selectedPath.has(grp.id);
 
@@ -998,7 +1083,17 @@ function mapBuilder(input: MapInput, layout: MapLayout) {
 
   const result = (): MapResult => ({ nodes, edges, openIds });
 
-  return { openGroup, openItem, isPhaseSelected, addItem, addGroup, addRoot, result };
+  return {
+    openGroup,
+    openItem,
+    foldList,
+    addMore,
+    isPhaseSelected,
+    addItem,
+    addGroup,
+    addRoot,
+    result,
+  };
 }
 
 /**
@@ -1030,8 +1125,13 @@ function buildVerticalMap(input: MapInput): MapResult {
     );
     let rows = 1;
     if (open) {
-      for (const kid of item.children || [])
+      const { shown, more } = map.foldList(item.id, item.children || []);
+      for (const kid of shown)
         rows += place(kid, depth + 1, topY + rows * ROW_H, colX, item.id, false);
+      if (more) {
+        map.addMore(more, { x: colX + INDENT * (depth + 2), y: topY + rows * ROW_H }, item.id);
+        rows += 1;
+      }
     }
     return rows;
   };
@@ -1051,8 +1151,13 @@ function buildVerticalMap(input: MapInput): MapResult {
     let rows = 0;
     if (groupOpen) {
       const partsTop = top + PHASE_H + PHASE_TO_PARTS;
-      for (const kid of grp.children || [])
+      const { shown, more } = map.foldList(pNodeId, grp.children || []);
+      for (const kid of shown)
         rows += place(kid, 0, partsTop + rows * ROW_H, colX, pNodeId, isPhaseSelected);
+      if (more) {
+        map.addMore(more, { x: colX + INDENT, y: partsTop + rows * ROW_H }, pNodeId);
+        rows += 1;
+      }
     }
     const blockHeight = PHASE_H + (rows > 0 ? PHASE_TO_PARTS + rows * ROW_H - (ROW_H - 34) : 0);
     columnTop[col] = top + blockHeight + PHASE_GAP;
@@ -1095,8 +1200,13 @@ function buildHorizontalMap(input: MapInput): MapResult {
     let rows = 1;
     if (open) {
       let used = 0;
-      for (const kid of item.children || [])
-        used += place(kid, depth + 1, topY + used * H_ROW_H, item.id, false);
+      const { shown, more } = map.foldList(item.id, item.children || []);
+      for (const kid of shown) used += place(kid, depth + 1, topY + used * H_ROW_H, item.id, false);
+      if (more) {
+        const x = H_X_COMP + (depth + 1) * H_COMP_COL_W;
+        map.addMore(more, { x, y: topY + used * H_ROW_H }, item.id);
+        used += 1;
+      }
       rows = Math.max(1, used);
     }
     const position = { x: H_X_COMP + depth * H_COMP_COL_W, y: topY + ((rows - 1) * H_ROW_H) / 2 };
@@ -1114,8 +1224,13 @@ function buildHorizontalMap(input: MapInput): MapResult {
 
     let rows = 0;
     if (groupOpen) {
-      for (const kid of grp.children || [])
+      const { shown, more } = map.foldList(pNodeId, grp.children || []);
+      for (const kid of shown)
         rows += place(kid, 0, currentY + rows * H_ROW_H, pNodeId, isPhaseSelected);
+      if (more) {
+        map.addMore(more, { x: H_X_COMP, y: currentY + rows * H_ROW_H }, pNodeId);
+        rows += 1;
+      }
     }
     const blockHeight = Math.max(rows * H_ROW_H - (H_ROW_H - 34), PHASE_H);
     const phaseY = currentY + blockHeight / 2 - PHASE_H / 2;
@@ -1386,6 +1501,10 @@ function VisualGraphInner({
   const handleNodeClick = useCallback(
     (_event: React.MouseEvent, node: Node) => {
       if (node.id === "root:node") return;
+      if (node.id.startsWith(MORE_PREFIX)) {
+        setFold(node.id, Number((node.data as { hidden: number }).hidden) > 0);
+        return;
+      }
       if (node.id.startsWith(PROJECT_NODE_PREFIX)) {
         // A child project, or an item inside one: nodes with children unfold here; leaves open the child there
         const hasKids = Number((node.data as { childCount?: number }).childCount ?? 0) > 0;

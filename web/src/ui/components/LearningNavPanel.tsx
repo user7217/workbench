@@ -86,7 +86,7 @@ export function LearningNavPanel() {
     selection,
     isExpanded: expandedIn,
     setExpanded,
-    filteredLearning,
+    recentLearning,
     selectLearningPath,
     activeLearningPath: activeLp,
     activeTopic,
@@ -110,7 +110,7 @@ export function LearningNavPanel() {
       </div>
 
       <div className="panel-independent-scroll">
-        {filteredLearning.map((lp) => {
+        {recentLearning.map((lp) => {
           const isSelected = lp.id === activePathId;
           const isExpanded = expandedIn("learningPaths", lp.id, isSelected);
           const lpTopics = lp.topics || [];

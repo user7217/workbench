@@ -13,6 +13,7 @@ import {
 } from "@workbench-core";
 import { useLook } from "../lookState";
 import { DetailRows, NestedToggle } from "./ComponentCards";
+import { LearningItemInspector } from "./Inspector";
 import { LearningItemStatusMenu } from "./ItemStatusMenu";
 import { revealId } from "../revealSelection";
 
@@ -91,6 +92,8 @@ export function LearningCentreSub(props: SubCardProps) {
           )}
         </div>
       </div>
+
+      {wb.activeLearningItem?.id === sub.id && <LearningItemInspector />}
 
       {isItemsOpen && rows.length > 0 && <DetailRows items={rows} onOpen={openTarget} />}
 

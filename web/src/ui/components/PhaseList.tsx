@@ -16,6 +16,7 @@ import { useLook } from "../lookState";
 import { ChildProjectRows } from "./ChildProjects";
 import { CentreComp } from "./ComponentCards";
 import { AddItemInline, EditableField } from "./Editing";
+import { ComponentInspector } from "./Inspector";
 import { ItemStatusMenu } from "./ItemStatusMenu";
 import { ItemStructureActions } from "./StructureControls";
 import { revealId } from "../revealSelection";
@@ -126,6 +127,11 @@ export function PhaseList({ project: activeProject }: { project: Project }) {
                 {isCollapsed ? "Expand" : "Collapse"}
               </button>
             </div>
+
+            {/* A folded phase has no row for its selected part, so the details sit here */}
+            {isCollapsed && wb.activeComponent?.phase.id === ph.id && (
+              <ComponentInspector project={activeProject} />
+            )}
 
             {!isCollapsed &&
               (comps.length > 0 || childProjectsAt(activeProject.id, ph.id).length > 0) && (
