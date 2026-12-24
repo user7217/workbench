@@ -185,7 +185,7 @@ def _remove_legacy_gemini_command(commands_dir: Path) -> Path | None:
     return legacy
 
 
-def install_claude_integration(home_dir: Path, workbench_bin: str = "workbench") -> list[Path]:
+def install_claude_integration(home_dir: Path) -> list[Path]:
     """Install the workbench-update and workbench-review skills and the Stop hook into <home_dir>/.claude."""
     claude_dir = home_dir / ".claude"
     skills_dir = claude_dir / "skills"
@@ -198,12 +198,11 @@ def install_claude_integration(home_dir: Path, workbench_bin: str = "workbench")
     _remove_legacy_claude_skill(skills_dir)
 
     settings_path = claude_dir / "settings.json"
-    hook_cmd = f"{workbench_bin} hook-check" if workbench_bin != "workbench" else WORKBENCH_HOOK_CMD
-    _merge_hook_into_settings(settings_path, event_name="Stop", hook_cmd=hook_cmd)
+    _merge_hook_into_settings(settings_path, event_name="Stop", hook_cmd=WORKBENCH_HOOK_CMD)
     return [*installed, settings_path]
 
 
-def install_gemini_integration(home_dir: Path, workbench_bin: str = "workbench") -> list[Path]:
+def install_gemini_integration(home_dir: Path) -> list[Path]:
     """Install Gemini CLI GEMINI.md section, /workbench-update and /workbench-review commands, and AfterAgent hook."""
     gemini_dir = home_dir / ".gemini"
     gemini_dir.mkdir(parents=True, exist_ok=True)
@@ -224,8 +223,7 @@ def install_gemini_integration(home_dir: Path, workbench_bin: str = "workbench")
 
     # 3. Install AfterAgent hook in ~/.gemini/settings.json
     settings_path = gemini_dir / "settings.json"
-    hook_cmd = f"{workbench_bin} hook-check" if workbench_bin != "workbench" else WORKBENCH_HOOK_CMD
-    _merge_hook_into_settings(settings_path, event_name="AfterAgent", hook_cmd=hook_cmd)
+    _merge_hook_into_settings(settings_path, event_name="AfterAgent", hook_cmd=WORKBENCH_HOOK_CMD)
 
     return [gemini_md_path, *cmd_paths, settings_path]
 
@@ -295,7 +293,6 @@ def run_install(
     claude: bool = False,
     gemini: bool = False,
     launchd: bool = False,
-    workbench_bin: str = "workbench",
 ) -> list[Path]:
     """Install selected integrations into home_dir (defaults to all three if none specified)."""
     if not (claude or gemini or launchd):
@@ -303,9 +300,9 @@ def run_install(
 
     installed: list[Path] = []
     if claude:
-        installed.extend(install_claude_integration(home_dir, workbench_bin=workbench_bin))
+        installed.extend(install_claude_integration(home_dir))
     if gemini:
-        installed.extend(install_gemini_integration(home_dir, workbench_bin=workbench_bin))
+        installed.extend(install_gemini_integration(home_dir))
     if launchd:
         installed.append(install_launchd_job(home_dir))
 

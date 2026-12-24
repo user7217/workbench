@@ -311,7 +311,7 @@ def _last_version_with(
     # Commits that changed how often the line `id: <item_id>` occurs in the file, newest first
     line = f"id: [\"']?{item_id}[\"']?$"
     proc = run_git(
-        ["log", "-5", "--format=%H", "--pickaxe-regex", "-S", line]
+        ["log", "--format=%H", "--pickaxe-regex", "-S", line]
         + [f"origin/{state.branch}", "--", rel_path],
         cwd=state.repo_dir,
         env=state.env,

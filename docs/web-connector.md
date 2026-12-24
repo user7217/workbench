@@ -149,8 +149,9 @@ item that shares no word with the conversation still turns up when it depends on
 ### 1.7 What keeps a chat from writing blindly
 
 - **Read before write.** `save_changes` needs the card's `version`, which only `find_items`,
-  `show_card`, `create_card` and the previous save print. If the card's items changed after that
-  version was read, nothing is saved and the answer lists what changed.
+  `show_card`, `create_card` and the previous save print. If the card changed after that version
+  was read (its items, their place or order, or the card's own fields; the inbox does not
+  count), nothing is saved and the answer lists what changed.
 - **No lookalikes.** A new item or card whose name is nearly that of an existing one is refused,
   unless the chat names the existing one in `different_from`. In a learning path, only items under
   the same topic are compared.

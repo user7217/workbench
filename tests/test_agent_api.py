@@ -295,6 +295,42 @@ def test_a_save_needs_the_current_version(agent_env) -> None:
     assert _version(client, P) == read
 
 
+def test_a_save_sees_moves_and_changes_to_the_card_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not only the items' own fields: also where they are, and the card's name, status and so on."""
+    state, laptop_data = _seed_state(tmp_path, monkeypatch)
+    state.sync_once()
+    client = TestClient(create_agent_app(state))
+    dashboard = TestClient(create_app(state=state, enable_background_loop=False))
+    api = "/api/projects/demo-nested-rover"
+
+    def refused(url: str, body: dict, expected: str) -> None:
+        read = _version(client, P)
+        resp = _post(dashboard, f"{api}{url}", body)
+        assert resp.status_code == 200, resp.text
+        head = _remote_head(laptop_data)[1]
+        resp = _save(client, P, {"item_id": "ekf", "notes": "From the chat"}, version=read)
+        assert resp.status_code == 409, f"{url} went unnoticed"
+        assert expected in resp.json()["detail"]
+        assert _remote_head(laptop_data)[1] == head
+
+    refused(
+        "/items/ekf/move",
+        {"parent_id": "testing", "position": 0},
+        "ekf moved: navigation -> testing",
+    )
+    refused("/items/ekf/move", {"parent_id": "testing", "position": 1}, "order in testing changed")
+    refused("/items/testing/move", {"parent_id": None, "position": 0}, "order in top level changed")
+    refused("/fields", {"description": "A rover"}, "the project itself: description changed")
+    refused("/status", {"status": "paused"}, "the project itself: status active -> paused")
+
+    # An idea filed in the inbox changes nothing the save is about
+    read = _version(client, P)
+    _assert_ok(_post(client, SUGGEST, {"name": "Try a UKF"}), laptop_data)
+    _assert_ok(_save(client, P, {"item_id": "ekf", "notes": "Fine"}, version=read), laptop_data)
+
+
 def test_new_items_that_look_like_existing_ones_are_refused(agent_env) -> None:
     client, laptop_data = agent_env
     _, head = _remote_head(laptop_data)
@@ -356,6 +392,16 @@ def test_items_are_deleted_and_restored_in_place(agent_env) -> None:
     _assert_ok(_post(client, f"{P}/items/testing/restore", {}), laptop_data)
     restored = _remote_yaml(laptop_data, ROVER)
     assert restored["phases"] == original["phases"]
+
+
+def test_an_item_deleted_many_commits_ago_is_restored(agent_env) -> None:
+    client, laptop_data = agent_env
+    original = _remote_yaml(laptop_data, ROVER)
+    _assert_ok(_post(client, f"{P}/items/testing/delete", {"name": "Testing"}), laptop_data)
+    for n in range(8):
+        _assert_ok(_save(client, P, {"item_id": "ekf", "notes": f"Note {n}"}), laptop_data)
+    _assert_ok(_post(client, f"{P}/items/testing/restore", {}), laptop_data)
+    assert _remote_yaml(laptop_data, ROVER)["phases"][1] == original["phases"][1]
 
 
 def test_a_restored_item_drops_needs_that_are_gone(agent_env) -> None:

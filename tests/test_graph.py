@@ -127,9 +127,9 @@ def test_changes_between_names_what_differs() -> None:
             }
         ],
     }
-    assert changes_between(old, new) == [
+    assert changes_between("project", old, new) == [
         "a: status not_started -> done, notes changed",
         "b is new: B [parked]",
     ]
-    assert changes_between(new, old)[-1] == "b was removed"
-    assert changes_between(old, {**old, "updated": "2026-12-22"}) == []
+    assert changes_between("project", new, old)[-1] == "b was removed"
+    assert changes_between("project", old, {**old, "updated": "2026-12-22"}) == []

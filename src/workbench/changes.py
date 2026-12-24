@@ -269,23 +269,48 @@ def commit_summary(result: ApplyResult) -> tuple[str | None, str]:
     return None, "; ".join(parts) + suffix
 
 
-def changes_between(old: Any, new: Any) -> list[str]:
-    """How the items of two versions of a card differ, one short line each; [] when they do not."""
-    before = {str(n.get("id")): n for n, _ in _walk(old)}
-    after = {str(n.get("id")): n for n, _ in _walk(new)}
+# Not a change someone made to the card: bookkeeping, and the inbox, which a save never touches
+_CARD_KEYS_IGNORED = frozenset({"schema_version", "id", "origin", "updated", "suggestions"})
+
+
+def _fields_changed(old: Any, new: Any, ignored: frozenset[str]) -> list[str]:
+    """Which fields differ, items below aside; the status with its old and new value."""
     out: list[str] = []
-    for item_id, node in after.items():
-        previous = before.get(item_id)
-        if previous is None:
+    for key in dict.fromkeys([*old, *new]):
+        if key in ignored or key in edits.ITEM_LIST_KEYS:
+            continue
+        before, after = old.get(key) or None, new.get(key) or None
+        if before != after:
+            out.append(f"status {before} -> {after}" if key == "status" else f"{key} changed")
+    return out
+
+
+def changes_between(kind: CardKind, old: Any, new: Any) -> list[str]:
+    """How two versions of a card differ, one short line per item; [] when nothing that matters."""
+    top = "top level"
+    before = {str(n.get("id")): (n, owner or top) for n, owner in _walk(old)}
+    after = {str(n.get("id")): (n, owner or top) for n, owner in _walk(new)}
+    out: list[str] = []
+    if card := _fields_changed(old, new, _CARD_KEYS_IGNORED):
+        name = "project" if kind == "project" else "learning path"
+        out.append(f"the {name} itself: {', '.join(card)}")
+    for item_id, (node, owner) in after.items():
+        if item_id not in before:
             out.append(f"{item_id} is new: {node.get('name')} [{node.get('status')}]")
             continue
-        did = []
-        if previous.get("status") != node.get("status"):
-            did.append(f"status {previous.get('status')} -> {node.get('status')}")
-        for key in ("name", "summary", "notes", "depends_on"):
-            if (previous.get(key) or "") != (node.get(key) or ""):
-                did.append(f"{key} changed")
+        old_node, old_owner = before[item_id]
+        did = _fields_changed(old_node, node, frozenset({"id"}))
+        if old_owner != owner:
+            did.insert(0, f"moved: {old_owner} -> {owner}")
         if did:
-            out.append(f"{item_id}: {', '.join(did)}")
+            joined = ", ".join(did)
+            out.append(f"{item_id} {joined}" if old_owner != owner else f"{item_id}: {joined}")
     out += [f"{item_id} was removed" for item_id in before if item_id not in after]
+
+    # Order, among the items that were and still are in the same place
+    stayed = [i for i in after if i in before and before[i][1] == after[i][1]]
+    for owner in dict.fromkeys(after[i][1] for i in stayed):
+        here = {i for i in stayed if after[i][1] == owner}
+        if [i for i in before if i in here] != [i for i in after if i in here]:
+            out.append(f"the order in {owner} changed")
     return out

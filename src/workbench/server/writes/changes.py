@@ -61,7 +61,7 @@ def _require_current(
             "and use the version printed there.",
             status_code=409,
         )
-    changed = batch.changes_between(read, to_plain_python(doc))
+    changed = batch.changes_between(kind, read, to_plain_python(doc))
     if not changed:
         return
     current = card_version(state, f"origin/{state.branch}", kind, card_id)
