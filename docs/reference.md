@@ -238,7 +238,7 @@ Read by `create_app()` in [`src/workbench/server/app.py`](../src/workbench/serve
 | `WORKBENCH_BIND` | `127.0.0.1` | Host address `docker-compose.yml` publishes the port on (set it to the server's `100.x.y.z` Tailscale IP). Inside the container the server listens on `0.0.0.0`. |
 | `WORKBENCH_PORT` | `8420` | Port inside the container and for `make demo`. |
 | `WORKBENCH_BIN_RETENTION_DAYS` | `30` | Days a project or learning path deleted from the dashboard stays in the bin before the server purges it ([section 8](#8-the-bin-bin)). Only sets `purge_at` at delete time; a value that is not a whole number of days falls back to `30`. |
-| `WORKBENCH_AGENT_SOCKET` | `""` (off) | Path, inside the server, of a Unix socket on which the server also serves the restricted agent API for the claude.ai connector ([web-connector.md](web-connector.md)): reading projects and learning paths, statuses, notes and summaries, adding items and filing suggestions, committed as `web(...)`. Unset means no socket. |
+| `WORKBENCH_AGENT_SOCKET` | `""` (off) | Path, inside the server, of a Unix socket on which the server also serves the restricted agent API for the claude.ai connector ([web-connector.md](web-connector.md)): reading and searching projects and learning paths, saving changes to their items, filing suggestions, creating projects and learning paths, and deleting and restoring them or their items, committed as `web(...)`. Unset means no socket. |
 | `WORKBENCH_AGENT_SOCKET_UID`, `WORKBENCH_AGENT_SOCKET_GID` | none | Owner of the agent socket, which is created with mode `0600`: the user the connector runs as (for a rootless container, the uid of the host user it runs under). |
 | `WORKBENCH_AGENT_DIR` | `./agent` | Host directory `docker-compose.yml` mounts at `/agent` for the agent socket. |
 | `WORKBENCH_VERSION` | `latest` | Image tag `docker-compose.yml` runs. Set in `.env`, it pins that release and stops [`packaging/docker/update.sh`](../packaging/docker/update.sh) from updating ([setup.md 2.8](setup.md#28-recommended-automatic-updates-from-releases)). |
@@ -254,7 +254,7 @@ Every `POST` endpoint requires `Content-Type: application/json` and the custom h
 | Method & Route | Request Body | Description |
 | :--- | :--- | :--- |
 | `GET /api/snapshot` | — | Return the current validated snapshot (`projects`, `learning`, `topic_markdowns`, `today` with the Today's Work list, `updated_at` with each project's and path's last change time from git, `commit`, `synced_at`). `today` is always present: `{"enabled": true\|false, "day": "YYYY-MM-DD"\|null, "entries": [{"kind", "id", "item"?, "added"}]}`, and `{"enabled": true, "day": null, "entries": []}` when the repository has no `today.yaml` ([section 7](#7-todays-work-list-todayyaml)). The entries are sent even when `enabled` is `false`. `bin` lists the bin's entries, newest first: `[{"kind": "project"\|"learning", "entry": "<id>--<stamp>", "id", "name", "deleted_at", "purge_at", "days_left", "detached": [...]}]` (`days_left` is worked out on every request, rounded up, never below 0; [section 8](#8-the-bin-bin)). The deleted projects and paths are never in `projects` or `learning`. |
-| `GET /api/status` | — | Return sync health (`last_good_commit`, `last_checked_at`, `last_error`). |
+| `GET /api/status` | — | Return sync health (`last_good_commit`, `last_checked_at`, `last_error`) and `updater_error` (`failures`, `since`, `message`) while headless updates on the same machine are failing, else `null`. Always `null` in Docker. |
 | `POST /api/sync` | `{}` | Trigger an immediate `git fetch` + validation sync against `origin/main` (commits nothing). |
 | `POST /api/projects/{id}/status` | `{"status": "..."}` | Update a project's top-level status (`planned`, `active`, `paused`, `done`, `archived`). |
 | `POST /api/projects/{id}/fields` | `{"name"?, "description"?}` | Update a project's name and/or description. |
@@ -288,7 +288,7 @@ Every command runs on the laptop (where `~/.workbench/config.toml` and the `~/.w
 | :--- | :--- |
 | `workbench --version` | Print the version (the same for the CLI, server, web UI and desktop app). |
 | `workbench setup` | `--home <dir>`. Interactive wizard: asks for the data repository, GitHub owners, author emails, scan roots and the optional LLM privacy review; writes `config.toml`, clones `workbench-data`, installs the agent skills, hooks and the macOS discovery job after the user types `yes`. |
-| `workbench install` | `--home <dir>` (required), `--claude`, `--gemini`, `--launchd`. Install or refresh the skills and hooks for each agent, and the macOS `launchd` job. |
+| `workbench install` | `--home <dir>` (required), `--claude`, `--gemini`, `--launchd`. Install or refresh the skills and hooks for each agent, and the macOS `launchd` job. Later versions refresh installed files on their own (`hook-check`); this command also replaces copies that were edited by hand. |
 | `workbench show` | `--id <project-or-path>`, `--item <item-id>`, `--brief`. Without `--id`, the project registered for the current repo. A learning path id works the same way. |
 | `workbench focus` | `--set <project>[/<item>]`, `--clear`. Without options, print the current repo's focus. |
 | `workbench set <project-or-path> <item-id>` | `--status`, `--name`, `--summary`, `--notes`, `--depends-on <ids>`. Text options replace the field; an empty value clears it. On a learning path the item is a topic or subtopic at any depth; `--depends-on` applies to subtopics only, and `parked` is refused. |
@@ -310,7 +310,7 @@ Every command runs on the laptop (where `~/.workbench/config.toml` and the `~/.w
 | `workbench learning export <path-id>` | Print the path as a Markdown outline. |
 | `workbench history [<id>]` | `-n/--limit` (default 20), `--kind <kind>[,<kind>]` (any commit kind, e.g. `update`, `delete`, `restore`, `purge`), `--project <id>`. With an id, the id's bin entries count too. |
 | `workbench undo <commit>` | Revert one `workbench-data` commit and push the revert. |
-| `workbench hook-check` | `--mark-seen`. Read by the agent hooks from stdin; `--mark-seen` records the current changes as needing no update. |
+| `workbench hook-check` | `--mark-seen`. Read by the agent hooks from stdin; `--mark-seen` records the current changes as needing no update. Also refreshes outdated installed skills and reports failing headless updates. |
 | `workbench auto-update` | `--job <file>` (written by the hook) or `--transcript <file.jsonl>`, plus `--dry-run`. Run by hand inside the project repo. |
 | `workbench serve` | `--host` (default `127.0.0.1`), `--port` (default `8420`). Run the dashboard server without Docker. On `127.0.0.1` or `localhost` it answers only to those host names (`WORKBENCH_ALLOWED_HOSTS`). The macOS desktop app runs this command from login ([desktop.md](desktop.md)). |
 | `workbench demo init <dir>` | Create a throwaway demo environment (bare remote, fake HOME and repos) in `<dir>`; used by `make demo` and the tests. |
@@ -401,5 +401,6 @@ repos:
 - **Linking.** `workbench link` takes the current repo off the ignore list.
 - **Validation.** `deleted.yaml` and `ignored-repos.yaml` are checked for shape, and each entry needs its `project.yaml` or `path.yaml`. The deleted files are not part of the snapshot, the id uniqueness check or the cross-reference checks (`parent`/`under`, `related_projects`), so an id in the bin may be reused by a new project. Changed files under `bin/` skip the semantic diff guard and the removed-file check of `workbench push`: moving into and out of the bin removes files there by design.
 - **Commits.** `delete(<id>): move to bin[; detached a, b]`, `delete(learning/<id>): move to bin`, `restore(<id>): from bin`, `purge(<id>): delete permanently`, `purge: <n> bin entries past <days> days`, `purge: empty the bin (<n> bin entries)`.
-- The claude.ai connector (agent socket) cannot delete, restore or purge.
+- The claude.ai connector (agent socket) can delete a project or learning path to the bin and restore it (`web(<id>): move to bin`, `web(<id>): restore from bin`), and cannot purge.
+- **Deleted items** (a phase, topic or component) do not go to the bin. The claude.ai connector can put one back where it was (`web(<id>/<item>): restore`), reading it from the commit that removed it; `workbench undo <sha>` reverts the delete as well.
 - A Workbench version from before the bin rejects `bin/` as a disallowed path, so every install (server, desktop app, CLI, connector image) must be updated before anything is deleted.

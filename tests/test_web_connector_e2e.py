@@ -8,6 +8,7 @@ on the home server. Every change must land on the remote as a `web(...)` commit.
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -55,30 +56,33 @@ async def test_connector_tools_change_the_dashboard_through_the_socket(
         is_error, text = await _call(mcp, "list_projects")
         assert not is_error and "demo-nested-rover" in text
 
-        is_error, text = await _call(mcp, "show_project", project_id="demo-nested-rover")
-        assert not is_error and "ekf-local" in text
+        # A chat describes what happened, and gets the item and the version to save against
+        is_error, text = await _call(mcp, "find_items", text="the local EKF converges now")
+        assert not is_error and "Local EKF (ekf-local)" in text
+        found = re.search(r"demo-nested-rover: .*version (\w+)", text)
+        assert found, text
 
-        # Status plus notes: two commits, both labelled web(...); the roll-up names the parents
+        # An update and a new item in one commit
         is_error, text = await _call(
             mcp,
-            "set_item_status",
-            project_id="demo-nested-rover",
-            item_id="ekf-local",
-            status="done",
-            notes="Converges in the field test.",
+            "save_changes",
+            card_id="demo-nested-rover",
+            version=found[1],
+            changes=[
+                {
+                    "item_id": "ekf-local",
+                    "status": "done",
+                    "notes": "Converges in the field test.",
+                },
+                {"name": "Wheel slip detection", "parent_id": "navigation"},
+            ],
         )
         assert not is_error, text
-        assert _remote_head(laptop_data)[0] == "web(demo-nested-rover/ekf-local): notes"
-
-        is_error, text = await _call(
-            mcp,
-            "add_item",
-            project_id="demo-nested-rover",
-            name="Wheel slip detection",
-            parent_id="navigation",
+        assert "Field Trials (field-trials)" in text  # open and linked to what was finished
+        assert _remote_head(laptop_data)[0] == (
+            "web(demo-nested-rover): add wheel-slip-detection; status done, notes: ekf-local; "
+            "ekf done"
         )
-        assert not is_error, text
-        assert _remote_head(laptop_data)[0].startswith("web(demo-nested-rover/navigation): add")
 
         is_error, text = await _call(
             mcp, "suggest_item", project_id="demo-nested-rover", name="Battery telemetry"
@@ -86,13 +90,40 @@ async def test_connector_tools_change_the_dashboard_through_the_socket(
         assert not is_error, text
         assert _remote_head(laptop_data)[0].startswith("web(demo-nested-rover): suggest")
 
-        # The dashboard's error reaches the model; nothing is committed
+        # The dashboard's refusal reaches the model, and nothing is committed: the card has
+        # changed since the version this save is based on
         head = _remote_head(laptop_data)[1]
-        is_error, text = await _call(
-            mcp, "set_item_status", project_id="demo-nested-rover", item_id="nope", status="done"
-        )
-        assert is_error and "not found" in text.lower()
+        late = {
+            "card_id": "demo-nested-rover",
+            "version": found[1],
+            "changes": [{"item_id": "testing", "status": "in_progress"}],
+        }
+        is_error, text = await _call(mcp, "save_changes", **late)
+        assert is_error and "ekf-local: status not_started -> done" in text
         assert _remote_head(laptop_data)[1] == head
+
+        # Create, fill, delete and restore a learning path
+        is_error, text = await _call(mcp, "create_card", kind="learning", name="Tyre models")
+        assert not is_error, text
+        version = re.search(r"version (\w+)", text)[1]
+        is_error, text = await _call(
+            mcp,
+            "save_changes",
+            card_id="tyre-models",
+            version=version,
+            changes=[
+                {"name": "Slip", "new_id": "slip"},
+                {"name": "Slip ratio", "parent_id": "slip"},
+            ],
+        )
+        assert not is_error, text
+        is_error, text = await _call(mcp, "delete_card", card_id="tyre-models", name="Tyre models")
+        assert not is_error and "can be restored until" in text
+        assert (await _call(mcp, "show_card", card_id="tyre-models"))[0]
+        is_error, text = await _call(mcp, "restore_deleted", card_id="tyre-models")
+        assert not is_error, text
+        is_error, text = await _call(mcp, "show_card", card_id="tyre-models")
+        assert not is_error and "Slip ratio (slip-ratio)" in text
 
         # The dashboard itself sees every change in its one snapshot
         snap = dashboard.get("/api/snapshot").json()

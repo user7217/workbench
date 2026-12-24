@@ -14,6 +14,8 @@ src/workbench/
 ├── gitops.py          # Git plumbing (bare repos, clones, temporary worktrees, rebases, root commit extraction)
 ├── yamlio.py          # Comment- and key-order-preserving YAML loader/dumper built on ruamel.yaml
 ├── edits.py           # Pure in-place YAML AST mutations shared by CLI commands and server write endpoints
+├── changes.py         # Several edits of one card at once, for the claude.ai connector (built on edits.py)
+├── graph.py           # In-memory graph of every card and item, and searching it (never stored)
 ├── commitmsg.py       # Structured commit message formatter & parser (`<kind>(<scope>): <summary>`)
 ├── learning_md.py     # Markdown outline parser, merger, and serializer for Learning Paths
 ├── identity.py        # Canonical root-commit SHA matching & GitHub owner/repo fork disambiguation
@@ -34,6 +36,7 @@ src/workbench/
 │   ├── learning.py    # `learning` sub-app: import, export
 │   └── demo.py        # `demo` sub-app: init
 ├── agents/            # Coding-agent integration
+│   ├── refresh.py     # Keeps installed skills, Gemini files and the launchd job in step with the version
 │   ├── hooks.py       # Working-tree fingerprint, Stop/AfterAgent hook decision, per-repo state (~/.workbench/state.json)
 │   ├── updater.py     # Headless per-message updater: transcript reading, prompt, applying the agent's JSON plan
 │   ├── install.py     # Installer for ~/.claude skills/hooks, ~/.gemini rules/hooks, and the macOS launchd plist
@@ -165,6 +168,8 @@ Every write to `workbench-data` must pass three checks before a commit is pushed
 
 `workbench hook-check` runs at the end of every coding-agent message (`Stop` in Claude Code, `AfterAgent` in Gemini CLI). It compares the repo with what `~/.workbench/state.json` last saw for it: `HEAD`, and a fingerprint (`compute_fingerprint`: SHA-256 over `git status --porcelain=v1 -z --untracked-files=all` with `--no-optional-locks`, `git diff HEAD`, and untracked file sizes/mtimes).
 
+The command also runs two checks that never block the agent and only add a `systemMessage`: `refresh.refresh_installed` replaces installed skills, Gemini files and the `launchd` job that are out of date (a file is replaced only when its hash is one Workbench wrote, recorded in `~/.workbench/installed.json`; an older version never overwrites a newer one's files), and `updater.failure_notice` reports failing headless updates once a day from `~/.workbench/updater-health.json`.
+
 It lets the agent finish without doing anything when `stop_hook_active` is true, the directory is not a git repo with commits, it runs inside the headless updater's own agent (`WORKBENCH_UPDATER` is set), `update_mode = "off"`, or anything fails (fail open: an error never traps a session). Otherwise `update_mode` in `config.toml` decides:
 
 - **`session` (default):** a new `HEAD` blocks the agent with "run the **workbench-review** skill"; a changed fingerprint blocks it with "run the **workbench-update** skill". A session is never blocked twice for the same state. `workbench set`/`add`/`push` and `workbench hook-check --mark-seen` record the state as seen.
@@ -175,8 +180,8 @@ The background job (`cli.agents._run_auto_update`, one at a time under `~/.workb
 1. Reads the message the hook fired for (`updater.exchange_from_hook`): Gemini sends `prompt`/`prompt_response`; for Claude it reads the last user turn and its reply from the transcript, using the transcript size at hook time so a queued job never picks up a later message. Long texts are cut, keeping both ends.
 2. Finds the project (the repo's focus, else the project the repo is registered under) and stops with a log line if there is none.
 3. Runs `updater_command` with a prompt holding the rules, the full `project.yaml`, `git diff --stat`, new files, new commits and the exchange. The agent has no tools and answers with JSON: `set` and `add` operations plus suggestions.
-4. Applies them itself (`updater.apply_plan`): only `set` (status, notes, summary) and `add` (a new item under an existing one) on existing ids, no renames or removals, texts clamped to the model limits, duplicates by name skipped. An operation that does not fit is skipped and logged. Suggestions go to the project's `suggestions` inbox.
-5. Pushes one `update(<project>[/<item>]): <summary>` commit through the quick path (validation, deterministic privacy scan, semantic check) and appends a line to `~/.workbench/logs/updater.log`.
+4. Applies them itself (`updater.apply_plan`): only `set` (status, notes, summary) and `add` (a new item under an existing one, or a top-level area when `under` is null or the project's own id) on existing ids, no renames or removals, texts clamped to the model limits, duplicates by name skipped. A reply that uses ids that do not exist is sent back once with the list of real ids (`updater.unknown_ids`); after that, an operation that does not fit is skipped and logged. Suggestions go to the project's `suggestions` inbox.
+5. Pushes one `update(<project>[/<item>]): <summary>` commit through the quick path (validation, deterministic privacy scan, semantic check) and appends a line to `~/.workbench/logs/updater.log`. A failure is counted in `~/.workbench/updater-health.json`, which the next success deletes.
 
 ---
 

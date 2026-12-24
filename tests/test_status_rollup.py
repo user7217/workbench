@@ -65,6 +65,12 @@ def _doc(text: str) -> Any:
     return load_yaml_str_roundtrip(text)
 
 
+def _learning_item(doc: Any, item_id: str) -> Any:
+    loc = edits.locate_learning_item(doc, item_id)
+    assert loc is not None, item_id
+    return loc.node
+
+
 def _status(doc: Any, item_id: str) -> str:
     loc = edits.locate_project_item(doc, item_id)
     assert loc is not None
@@ -201,8 +207,8 @@ def test_learning_roll_up_reaches_every_ancestor_at_any_depth() -> None:
     edits.set_learning_item_status(doc, "kin", "adjoint", "done")
     new_id, label = edits.add_learning_item(doc, "kin", parent_id="rank-loss", name="SVD view")
     assert (new_id, label) == ("svd-view", "subtopic")
-    statuses = [edits.find_learning_item(doc, i)["status"] for i in ("rank-loss", "singularities")]
-    statuses += [edits.find_learning_item(doc, i)["status"] for i in ("jacobian", "poe")]
+    statuses = [_learning_item(doc, i)["status"] for i in ("rank-loss", "singularities")]
+    statuses += [_learning_item(doc, i)["status"] for i in ("jacobian", "poe")]
     assert statuses == [
         "in_progress",
         "in_progress",
@@ -213,13 +219,13 @@ def test_learning_roll_up_reaches_every_ancestor_at_any_depth() -> None:
 
 def test_learning_items_found_moved_and_edited_at_any_depth() -> None:
     doc = _doc(DEEP_LEARNING)
-    assert edits.find_learning_item(doc, "rank-loss")["name"] == "Rank loss"
+    assert _learning_item(doc, "rank-loss")["name"] == "Rank loss"
     loc = edits.locate_learning_item(doc, "singularities")
     assert not loc.is_group and loc.owner["id"] == "jacobian"
     assert edits.locate_learning_item(doc, "poe").is_group
 
     edits.move_learning_item(doc, "kin", "singularities", 0)
-    jacobian = edits.find_learning_item(doc, "jacobian")
+    jacobian = _learning_item(doc, "jacobian")
     assert [s["id"] for s in jacobian["subtopics"]] == ["singularities", "adjoint"]
     with pytest.raises(edits.EditError) as exc:
         edits.move_learning_item(doc, "kin", "singularities", 2)  # past the last sibling
@@ -229,7 +235,7 @@ def test_learning_items_found_moved_and_edited_at_any_depth() -> None:
     assert exc.value.status_code == 404
 
     edits.set_learning_item_fields(doc, "kin", "rank-loss", {"summary": "When J drops rank"})
-    assert edits.find_learning_item(doc, "rank-loss")["summary"] == "When J drops rank"
+    assert _learning_item(doc, "rank-loss")["summary"] == "When J drops rank"
 
 
 def test_learning_add_ids_positions_and_topics() -> None:
@@ -242,7 +248,7 @@ def test_learning_add_ids_positions_and_topics() -> None:
     # Ids are unique across the whole tree; a name already used gets a suffix
     assert edits.add_learning_item(doc, "kin", parent_id="ik", name="Adjoint")[0] == "adjoint-2"
     edits.add_learning_item(doc, "kin", parent_id="ik", name="First", position=0)
-    assert edits.find_learning_item(doc, "ik")["subtopics"][0]["id"] == "first"
+    assert _learning_item(doc, "ik")["subtopics"][0]["id"] == "first"
     for kwargs, code in (
         ({"parent_id": "nope", "name": "X"}, 404),
         ({"parent_id": "ik", "name": "X", "item_id": "newton"}, 422),
@@ -258,11 +264,11 @@ def test_learning_add_ids_positions_and_topics() -> None:
 def test_learning_dependencies_are_checked_like_component_ones() -> None:
     doc = _doc(DEEP_LEARNING)
     edits.set_learning_item_dependencies(doc, "kin", "newton", ["rank-loss", "adjoint", "adjoint"])
-    assert list(edits.find_learning_item(doc, "newton")["depends_on"]) == ["rank-loss", "adjoint"]
+    assert list(_learning_item(doc, "newton")["depends_on"]) == ["rank-loss", "adjoint"]
     new_id, _ = edits.add_learning_item(
         doc, "kin", parent_id="newton", name="Damped", depends_on=["space-poe"]
     )
-    assert list(edits.find_learning_item(doc, new_id)["depends_on"]) == ["space-poe"]
+    assert list(_learning_item(doc, new_id)["depends_on"]) == ["space-poe"]
 
     for item, deps, code, text in (
         ("newton", ["nope"], 404, "is not a subtopic"),
@@ -276,4 +282,4 @@ def test_learning_dependencies_are_checked_like_component_ones() -> None:
         assert exc.value.status_code == code and text in str(exc.value), (item, deps)
 
     edits.set_learning_item_dependencies(doc, "kin", "newton", [])
-    assert "depends_on" not in edits.find_learning_item(doc, "newton")
+    assert "depends_on" not in _learning_item(doc, "newton")

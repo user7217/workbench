@@ -1,5 +1,5 @@
 /**
- * The footer: the failed-sync banner (with expandable details), the synced commit and the
+ * The footer: the failed-sync and failed-update banners, the synced commit and the
  * "Check for updates" link.
  */
 import { useState } from "react";
@@ -31,6 +31,15 @@ export function FooterBar() {
               {syncStatus.last_error.message}
             </div>
           )}
+        </div>
+      )}
+
+      {syncStatus.updater_error && (
+        <div className="footer-amber-banner" data-testid="failed-updater-banner">
+          <span>
+            Automatic updates have been failing since {syncStatus.updater_error.since.slice(0, 10)}:{" "}
+            {syncStatus.updater_error.message}
+          </span>
         </div>
       )}
 

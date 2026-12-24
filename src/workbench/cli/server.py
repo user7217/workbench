@@ -9,6 +9,7 @@ import time
 
 import typer
 
+from workbench.agents.updater import health_path
 from workbench.cli._common import _fail
 from workbench.config import get_workbench_dir, load_local_config
 
@@ -53,7 +54,7 @@ def cmd_serve(
     if exit_with_parent:
         _exit_with_parent()
     typer.echo(f"Workbench dashboard on http://{host}:{port}")
-    uvicorn.run(create_app(), host=host, port=port, log_level="info")
+    uvicorn.run(create_app(updater_health=health_path()), host=host, port=port, log_level="info")
 
 
 def _exit_with_parent() -> None:

@@ -144,6 +144,7 @@ def create_app(
     poll_seconds: float | None = None,
     web_dist: Path | None = None,
     enable_background_loop: bool = True,
+    updater_health: Path | None = None,
 ) -> FastAPI:
     """Create and configure the Workbench FastAPI server application."""
     if state is None:
@@ -162,6 +163,7 @@ def create_app(
             github_read_token=gh_token,
             github_api_base=gh_base,
             bin_retention_days=_bin_retention_days(),
+            updater_health=updater_health,
         )
 
     interval = (

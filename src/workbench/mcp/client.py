@@ -36,7 +36,7 @@ def _slug(value: str, what: str) -> str:
     if not isinstance(value, str) or len(value) > 48 or not _SLUG.fullmatch(value):
         raise AgentApiError(
             f"Invalid {what} {value!r}: ids are lowercase letters, digits and single hyphens "
-            "(use the ids exactly as list_projects / show_project print them)."
+            "(use the ids exactly as list_projects, find_items and show_card print them)."
         )
     return value
 
@@ -112,47 +112,27 @@ class AgentClient:
     def index(self) -> dict[str, Any]:
         return self._request("GET", "/index")
 
-    def project(self, project_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/projects/{_slug(project_id, 'project id')}")
+    def card(self, card_id: str) -> dict[str, Any]:
+        return self._request("GET", self._card_path(card_id))
 
-    def learning(self, path_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/learning/{_slug(path_id, 'learning path id')}")
+    def find(self, text: str, card_id: str | None) -> dict[str, Any]:
+        body = {"text": text}
+        if card_id is not None:
+            body["card_id"] = _slug(card_id, "card id")
+        return self._request("POST", "/find", body)
 
-    # project writes
+    # writes
 
-    def set_item_status(self, project_id: str, item_id: str, status: str) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            f"/projects/{_slug(project_id, 'project id')}/items/{_slug(item_id, 'item id')}/status",
-            {"status": status},
-        )
+    @staticmethod
+    def _card_path(card_id: str, item_id: str | None = None) -> str:
+        path = f"/cards/{_slug(card_id, 'card id')}"
+        return path if item_id is None else f"{path}/items/{_slug(item_id, 'item id')}"
 
-    def set_item_fields(
-        self, project_id: str, item_id: str, notes: str | None, summary: str | None
+    def save_changes(
+        self, card_id: str, version: str, changes: list[dict[str, Any]]
     ) -> dict[str, Any]:
-        body = {k: v for k, v in (("notes", notes), ("summary", summary)) if v is not None}
-        return self._request(
-            "POST",
-            f"/projects/{_slug(project_id, 'project id')}/items/{_slug(item_id, 'item id')}/fields",
-            body,
-        )
-
-    def add_item(
-        self,
-        project_id: str,
-        name: str,
-        parent_id: str | None,
-        summary: str | None,
-        status: str,
-    ) -> dict[str, Any]:
-        body: dict[str, Any] = {
-            "parent_id": _slug(parent_id, "parent id") if parent_id is not None else None,
-            "name": name,
-            "status": status,
-        }
-        if summary:
-            body["summary"] = summary
-        return self._request("POST", f"/projects/{_slug(project_id, 'project id')}/items", body)
+        body = {"version": version, "changes": changes}
+        return self._request("POST", self._card_path(card_id) + "/changes", body)
 
     def suggest(
         self, project_id: str, name: str, summary: str | None, under: str | None
@@ -166,38 +146,11 @@ class AgentClient:
             "POST", f"/projects/{_slug(project_id, 'project id')}/suggestions", body
         )
 
-    # learning path writes
+    def create_card(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/cards", {k: v for k, v in body.items() if v is not None})
 
-    def set_learning_status(self, path_id: str, item_id: str, status: str) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            f"/learning/{_slug(path_id, 'learning path id')}/items/{_slug(item_id, 'item id')}/status",
-            {"status": status},
-        )
+    def delete(self, card_id: str, item_id: str | None, name: str) -> dict[str, Any]:
+        return self._request("POST", self._card_path(card_id, item_id) + "/delete", {"name": name})
 
-    def set_learning_fields(
-        self, path_id: str, item_id: str, notes: str | None, summary: str | None
-    ) -> dict[str, Any]:
-        body = {k: v for k, v in (("notes", notes), ("summary", summary)) if v is not None}
-        return self._request(
-            "POST",
-            f"/learning/{_slug(path_id, 'learning path id')}/items/{_slug(item_id, 'item id')}/fields",
-            body,
-        )
-
-    def add_learning_item(
-        self,
-        path_id: str,
-        name: str,
-        parent_id: str | None,
-        summary: str | None,
-        status: str,
-    ) -> dict[str, Any]:
-        body: dict[str, Any] = {
-            "parent_id": _slug(parent_id, "parent id") if parent_id is not None else None,
-            "name": name,
-            "status": status,
-        }
-        if summary:
-            body["summary"] = summary
-        return self._request("POST", f"/learning/{_slug(path_id, 'learning path id')}/items", body)
+    def restore(self, card_id: str, item_id: str | None) -> dict[str, Any]:
+        return self._request("POST", self._card_path(card_id, item_id) + "/restore", {})

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from workbench import bin as wbbin
+from workbench.agents.updater import read_health
 from workbench.gitops import (
     GitError,
     clone_repo,
@@ -70,6 +71,8 @@ class ServerState:
     last_good_commit: str | None = None
     last_checked_at: str | None = None
     last_error: SyncErrorInfo | None = None
+    # Written by the headless updater on this machine; unset when it runs elsewhere (Docker)
+    updater_health: Path | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
     # Serializes every git operation on repo_dir (sync, dashboard writes, discovery).
     # Re-entrant because the write path calls sync_once while holding it.
@@ -210,8 +213,11 @@ class ServerState:
             remove_worktree(self.repo_dir, staging_wt, env=self.env)
 
     def get_status_dict(self) -> dict[str, Any]:
+        failing = read_health(self.updater_health) if self.updater_health else None
+        updater_error = failing and {k: failing.get(k) for k in ("failures", "since", "message")}
         with self._lock:
             return {
+                "updater_error": updater_error,
                 "last_good_commit": self.last_good_commit,
                 "last_checked_at": self.last_checked_at,
                 "last_error": self.last_error.to_dict() if self.last_error else None,

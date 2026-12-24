@@ -33,7 +33,6 @@ from workbench.yamlio import (
 )
 
 # Kept for existing imports; the learning item status set is LearningItemStatus.
-AllowedLearningStatus = LearningItemStatus
 
 _PROJECT_STATUSES: tuple[str, ...] = get_args(ProjectStatus)
 _PHASE_STATUSES: tuple[str, ...] = get_args(PhaseStatus)
@@ -53,9 +52,6 @@ WriteKind = Literal["edit", "web"]
 # A dashboard write failed; status_code is the HTTP status to report. The shared document
 # edits (workbench.edits) raise the same type, so their 400/404/422 codes pass straight through.
 WriteError = EditError
-
-# Backwards-compatible name for the original learning-only error type.
-LearningWriteError = WriteError
 
 
 def _edit_message(summary: str, scope: str, kind: WriteKind = "edit") -> str:

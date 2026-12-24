@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 PROJECT_STATUS_ORDER = {"not_started": 0, "in_progress": 1, "parked": 1, "done": 2}
-TOP_STATUS_ORDER = {"planned": 0, "active": 0, "paused": 0, "done": 1, "archived": 2}
 
 
 @dataclass

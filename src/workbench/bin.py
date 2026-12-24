@@ -659,15 +659,17 @@ def scope(kind: BinKind, entity_id: str) -> str:
     return entity_id if kind == "project" else f"learning/{entity_id}"
 
 
-def delete_message(result: MoveResult) -> str:
+def delete_message(result: MoveResult, kind: str = "delete") -> str:
     summary = "move to bin"
     if result.detached:
         summary += f"; detached {', '.join(result.detached)}"
-    return build_message("delete", summary, scope(result.kind, result.id))
+    return build_message(kind, summary, scope(result.kind, result.id))
 
 
-def restore_message(result: RestoreResult) -> str:
-    return build_message("restore", "from bin", scope(result.kind, result.id))
+def restore_message(result: RestoreResult, kind: str = "restore") -> str:
+    return build_message(
+        kind, "restore from bin" if kind != "restore" else "from bin", scope(result.kind, result.id)
+    )
 
 
 def _entries_noun(n: int) -> str:

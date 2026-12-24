@@ -34,8 +34,7 @@
 }
 
 /* Quiet until the row is pointed at, so a long list is not a column of suns */
-:is(.tier-1-kicker-row, .tier-2-subtopic-header, .tier-2-header-left, .tier-1-phase-block):hover
-  .today-toggle-icon,
+:is(.tier-1-kicker-row, .tier-2-subtopic-header, .tier-2-header-left):hover .today-toggle-icon,
 .today-toggle-icon:focus-visible,
 .today-toggle-icon.is-on {
   opacity: 1;
