@@ -55,7 +55,7 @@ of a coding session. Reply with ONLY a JSON object, no prose and no code fence:
 ops (at most {max_ops}), each one of:
   {{"op": "set", "item": "<existing id>", "status": "...", "notes": "...", "summary": "..."}}
       status, notes and summary are each optional; give only what changed
-  {{"op": "add", "under": "<existing id, or an id added earlier in this list>", "name": "...",
+  {{"op": "add", "under": "<existing id, an id added earlier in this list, or null>", "name": "...",
    "status": "...", "summary": "...", "notes": "...", "depends_on": ["<component ids>"]}}
 suggestions (at most {max_suggestions}): {{"name": "...", "summary": "...", "under": "<existing id or null>"}}
 
@@ -66,6 +66,9 @@ Rules:
 - If an item already covers the work, "set" it; "add" only for new work the user asked for or
   agreed to, or a problem actually found. Put a new item under the deepest item it belongs to,
   not at the top; link work it needs first with depends_on (component ids).
+- "under": null adds a new top-level area. Use it only when no existing item fits, or when the
+  entry has no items yet. The project id ({project_id}) is not an item: never use it as
+  "item" or "under".
 - notes replace the item's notes: current state and the next concrete step (<= 1000 chars).
   summary: what it is and why it is needed (<= 300 chars).
 - Next steps the assistant proposed that the user has not agreed to go in "suggestions", never in
@@ -251,6 +254,16 @@ def build_prompt(
     )
 
 
+def build_retry_prompt(prompt: str, unknown: list[str], known: list[str]) -> str:
+    """The same prompt again, naming the ids that do not exist and every id that does."""
+    return (
+        f"{prompt}\n\nYour previous reply was rejected: these ids do not exist: "
+        f"{', '.join(unknown)}.\nThe only existing ids are: {', '.join(known) or '(none yet)'}.\n"
+        'Pick from those, or use "under": null for a new top-level area. '
+        "Reply again with the complete JSON object."
+    )
+
+
 def command_available(command: str, env: dict[str, str] | None = None) -> bool:
     parts = shlex.split(command)
     if not parts:
@@ -367,6 +380,38 @@ def _known_names(doc: Any) -> set[str]:
     return names
 
 
+def _parent_id(value: Any, project_id: str, ids: set[str]) -> Any:
+    """The `under` of an add or suggestion; the project's own id means the top level (None)."""
+    if value == project_id and project_id not in ids:
+        return None
+    return value or None
+
+
+def unknown_ids(doc: Any, project_id: str, plan: Plan) -> list[str]:
+    """Ids the plan refers to that neither exist nor are added earlier in the same plan."""
+    existing = edits.collect_item_ids(doc)
+    ids = set(existing)
+    unknown: list[str] = []
+
+    def check(value: Any) -> None:
+        if isinstance(value, str) and value and value not in ids and value not in unknown:
+            unknown.append(value)
+
+    for op in plan.ops:
+        if op.get("op") == "set":
+            check(op.get("item"))
+        elif op.get("op") == "add":
+            check(_parent_id(op.get("under"), project_id, existing))
+            deps = op.get("depends_on")
+            for dep in deps if isinstance(deps, list) else []:
+                check(dep)
+            if name := _text(op.get("name"), LIMITS["name"]):
+                ids.add(edits.slug_for_item(name))
+    for sug in plan.suggestions:
+        check(_parent_id(sug.get("under"), project_id, existing))
+    return unknown
+
+
 def _apply_set(doc: Any, project_id: str, op: dict[str, Any], out: Applied) -> None:
     item = op.get("item")
     status = _text(op.get("status"))
@@ -386,9 +431,11 @@ def _apply_set(doc: Any, project_id: str, op: dict[str, Any], out: Applied) -> N
 
 
 def _apply_add(doc: Any, project_id: str, op: dict[str, Any], out: Applied) -> None:
-    under = op.get("under")
-    if not isinstance(under, str) or not under:
-        raise edits.EditError("'add' needs 'under' (an existing item)")
+    if "under" not in op:
+        raise edits.EditError("'add' needs 'under' (an existing item, or null for the top level)")
+    under = _parent_id(op["under"], project_id, edits.collect_item_ids(doc))
+    if under is not None and not isinstance(under, str):
+        raise edits.EditError("'under' must be an item id or null")
     name = _text(op.get("name"), LIMITS["name"]) or ""
     if _norm(name) in _known_names(doc):
         raise edits.EditError(f"an item named '{name}' already exists")
@@ -401,10 +448,13 @@ def _apply_add(doc: Any, project_id: str, op: dict[str, Any], out: Applied) -> N
         status=_text(op.get("status")) or "not_started",
         summary=_text(op.get("summary"), LIMITS["summary"]) or "",
         notes=_text(op.get("notes"), LIMITS["notes"]) or "",
-        depends_on=[d for d in deps if isinstance(d, str)] if isinstance(deps, list) else None,
+        # Only components can depend on others, so a top-level area drops them
+        depends_on=(
+            [d for d in deps if isinstance(d, str)] if under and isinstance(deps, list) else None
+        ),
     )
-    out.changes.append(f"add {new_id} under {under}")
-    out.touched.append(under)
+    out.changes.append(f"add {new_id} under {under}" if under else f"add {new_id}")
+    out.touched.append(under or new_id)
 
 
 def apply_plan(doc: Any, project_id: str, plan: Plan, today: str) -> Applied:
@@ -428,7 +478,8 @@ def apply_plan(doc: Any, project_id: str, plan: Plan, today: str) -> Applied:
             )
     for sug in plan.suggestions:
         name = _text(sug.get("name"), LIMITS["name"]) or ""
-        under = sug.get("under") if isinstance(sug.get("under"), str) and sug.get("under") else None
+        under = _parent_id(sug.get("under"), project_id, edits.collect_item_ids(doc))
+        under = under if isinstance(under, str) else None
         try:
             if _norm(name) in _known_names(doc):
                 raise edits.EditError("already on the dashboard")
@@ -455,6 +506,58 @@ def commit_scope_and_summary(project_id: str, plan: Plan, applied: Applied) -> t
 
 
 # ---------------------------------------------------------------------------
+# Health: whether recent background updates work (they run unseen, so failures must surface)
+# ---------------------------------------------------------------------------
+
+HEALTH_NOTICE_SECONDS = 24 * 3600
+
+
+def health_path(home_dir: Path | None = None, env: dict[str, str] | None = None) -> Path:
+    return get_workbench_dir(home_dir=home_dir, env=env) / "updater-health.json"
+
+
+def read_health(path: Path) -> dict[str, Any] | None:
+    """{"failures", "since", "message"} while updates are failing, else None."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("failures"), int):
+        return None
+    return data
+
+
+def record_failure(path: Path, message: str, now: str) -> None:
+    previous = read_health(path) or {}
+    data = {
+        **previous,
+        "failures": previous.get("failures", 0) + 1,
+        "since": previous.get("since") or now,
+        "message": message[:300],
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def record_success(path: Path) -> None:
+    path.unlink(missing_ok=True)
+
+
+def failure_notice(path: Path, now: float) -> str | None:
+    """A line for the user while updates fail, at most once a day."""
+    data = read_health(path)
+    if data is None or now - float(data.get("noticed_at") or 0) < HEALTH_NOTICE_SECONDS:
+        return None
+    path.write_text(json.dumps({**data, "noticed_at": now}), encoding="utf-8")
+    count = data["failures"]
+    times = "update" if count == 1 else f"{count} updates"
+    return (
+        f"Workbench: the last background {times} failed, so the dashboard is missing work "
+        f"(since {str(data.get('since', ''))[:10]}). {data.get('message', '')}"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Jobs (written by the hook, run by `workbench auto-update --job`)
 # ---------------------------------------------------------------------------
 
@@ -467,7 +570,7 @@ def log_path(home_dir: Path | None = None, env: dict[str, str] | None = None) ->
     return get_workbench_dir(home_dir=home_dir, env=env) / "logs" / "updater.log"
 
 
-def _workbench_command() -> list[str]:
+def workbench_command() -> list[str]:
     """How to run this same workbench: the binary itself when frozen (desktop app), else python -m."""
     if getattr(sys, "frozen", False):
         return [sys.executable]
@@ -488,7 +591,7 @@ def launch_update_job(
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a", encoding="utf-8") as fh:
         subprocess.Popen(
-            [*_workbench_command(), "auto-update", "--job", str(path)],
+            [*workbench_command(), "auto-update", "--job", str(path)],
             cwd=job.get("repo_top") or None,
             stdin=subprocess.DEVNULL,
             stdout=fh,

@@ -58,6 +58,12 @@ export interface SyncStatus {
     file: string;
     message: string;
   } | null;
+  /** Background updates on this machine are failing; null or missing when they work. */
+  updater_error?: {
+    failures: number;
+    since: string;
+    message: string;
+  } | null;
 }
 
 /** Server answer to a successful write. Either part may be missing. */
@@ -237,10 +243,6 @@ export function todayBody(day: string, entries: TodayEntry[]) {
       e.item ? { kind: e.kind, id: e.id, item: e.item } : { kind: e.kind, id: e.id },
     ),
   };
-}
-
-export function postStatus(url: string, status: string): Promise<WriteResult> {
-  return postJson(url, { status });
 }
 
 /** The API surface the store uses; tests and alternative backends can pass their own. */

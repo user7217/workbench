@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import typer
 
-from workbench import commitmsg
+from workbench import commitmsg, edits
 from workbench.agents import updater
 from workbench.agents.hooks import (
     evaluate_hook_input,
@@ -18,6 +20,7 @@ from workbench.agents.hooks import (
     mark_repo_seen,
     set_repo_focus,
 )
+from workbench.agents.refresh import refresh_installed
 from workbench.cli._common import (
     _fail,
     _get_data_repo_dir,
@@ -56,8 +59,29 @@ def cmd_hook_check(
             stdin_text = ""
 
     out = evaluate_hook_input(stdin_text)
+    notices = _hook_notices() if stdin_text.strip() else []
+    if notices:
+        reply = json.loads(out) if out else {}
+        out = json.dumps({**reply, "systemMessage": "\n".join(notices)})
     if out:
         typer.echo(out)
+
+
+def _hook_notices() -> list[str]:
+    """Refresh outdated agent files and report failing updates; never lets the hook fail."""
+    if os.environ.get(updater.UPDATER_ENV_VAR):
+        return []
+    notices: list[str] = []
+    try:
+        notices += refresh_installed(get_workbench_dir().parent)
+    except Exception as exc:
+        notices.append(f"Workbench: could not update the installed agent files: {exc}")
+    try:
+        if failing := updater.failure_notice(updater.health_path(), time.time()):
+            notices.append(failing)
+    except Exception:
+        pass
+    return notices
 
 
 # Give the agent time to finish writing its transcript after the Stop hook fired
@@ -114,12 +138,22 @@ def cmd_auto_update(
             job.unlink(missing_ok=True)
     line = f"{datetime.datetime.now().isoformat(timespec='seconds')} {project_id} {result}"
     if job is not None:
+        _record_health(result)
         log = updater.log_path()
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
     else:
         typer.echo(f"Workbench: {result}")
+
+
+def _record_health(result: str) -> None:
+    """A failed run counts until one gets through; a skipped run says nothing either way."""
+    if result.startswith("failed"):
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        updater.record_failure(updater.health_path(), result.removeprefix("failed: "), now)
+    elif not result.startswith("skipped"):
+        updater.record_success(updater.health_path())
 
 
 class _updater_lock:
@@ -179,6 +213,19 @@ def _repo_changes(repo_top: Path, previous_commit: str | None) -> str:
     return "\n\n".join(parts)
 
 
+def _ask_agent(command: str, prompt: str, doc: Any, project_id: str) -> updater.Plan:
+    """The agent's plan; one that uses ids that do not exist gets a single second try."""
+    plan = updater.parse_reply(updater.run_agent(command, prompt))
+    unknown = updater.unknown_ids(doc, project_id, plan)
+    if not unknown:
+        return plan
+    retry = updater.build_retry_prompt(prompt, unknown, sorted(edits.collect_item_ids(doc)))
+    try:
+        return updater.parse_reply(updater.run_agent(command, retry))
+    except updater.UpdaterError:
+        return plan  # its valid operations still apply
+
+
 def _run_auto_update(job_data: dict, dry_run: bool) -> tuple[str, str]:
     """(project id, one-line result) for one job; raises UpdaterError / typer.Exit on failure."""
     cfg = load_local_config()
@@ -203,8 +250,8 @@ def _run_auto_update(job_data: dict, dry_run: bool) -> tuple[str, str]:
         )
         if dry_run:
             typer.echo(f"--- prompt ({len(prompt)} chars) ---\n{prompt}")
-        plan = updater.parse_reply(updater.run_agent(cfg.updater_command, prompt))
         doc = load_yaml_roundtrip(target)
+        plan = _ask_agent(cfg.updater_command, prompt, doc, project_id)
         applied = updater.apply_plan(doc, project_id, plan, datetime.date.today().isoformat())
         skipped = f" (skipped: {'; '.join(applied.skipped)})" if applied.skipped else ""
         if dry_run:

@@ -281,7 +281,8 @@ On the Mac or Linux machine where code is written:
    - The coding session is never interrupted, and automatic reviews after commits stop: run `/workbench-review` manually at milestones.
    - Ideas the assistant offered but the user did not agree to land in the project's **Inbox** on the dashboard (Keep / Dismiss) instead of the tree.
    - Results go to `~/.workbench/logs/updater.log` and `workbench history --kind update`. To preview what it would record, run `workbench auto-update --transcript <session.jsonl> --dry-run` inside the project's repo.
-   - After an upgrade from an older version, reinstall the CLI (`uv tool upgrade workbench-dashboard`, or `uv tool install --force .` from a clone) so the hook runs the new code. A CLI linked from the desktop app updates with the app.
+   - After an upgrade from an older version, reinstall the CLI (`uv tool upgrade workbench-dashboard`, or `uv tool install --force .` from a clone) so the hook runs the new code. A CLI linked from the desktop app updates with the app. The installed skills, Gemini files and `launchd` job follow on the next agent message; copies edited by hand are left alone until `workbench install` is run.
+   - If updates start failing (an expired agent login is the usual cause), the coding agent shows a message once a day and the dashboard on the same machine shows a banner.
 
 ---
 

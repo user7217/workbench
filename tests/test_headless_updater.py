@@ -441,3 +441,141 @@ def test_auto_update_dry_run_and_nothing_to_record(
 
     run_git(["fetch", "origin", "main"], cwd=data)
     assert run_git(["rev-parse", "origin/main"], cwd=data).stdout.strip() == before
+
+
+# ---------------------------------------------------------------------------
+# Ids the agent made up, and empty entries
+# ---------------------------------------------------------------------------
+
+
+def test_project_id_or_null_as_parent_adds_a_top_level_area_even_in_an_empty_entry() -> None:
+    doc = load_yaml_str_roundtrip(
+        "id: demo\nname: Demo\nstatus: active\nupdated: '2026-10-01'\nphases: []\n"
+    )
+    plan = updater.Plan(
+        summary="",
+        ops=[
+            {"op": "add", "under": "demo", "name": "Chat drawer", "status": "in_progress"},
+            {"op": "add", "under": None, "name": "Lab sheets", "depends_on": ["chat-drawer"]},
+            {"op": "add", "under": "chat-drawer", "name": "Resizable split"},
+        ],
+        suggestions=[{"name": "Dark mode", "under": "demo"}],
+    )
+    assert updater.unknown_ids(doc, "demo", plan) == []
+    applied = updater.apply_plan(doc, "demo", plan, "2026-12-21")
+    plain = to_plain_python(doc)
+    assert applied.skipped == []
+    assert [p["id"] for p in plain["phases"]] == ["chat-drawer", "lab-sheets"]
+    assert plain["phases"][0]["components"][0]["id"] == "resizable-split"
+    assert "under" not in plain["suggestions"][0]
+
+
+def test_unknown_ids_lists_every_made_up_id_once() -> None:
+    plan = updater.Plan(
+        summary="",
+        ops=[
+            {"op": "set", "item": "demo", "status": "done"},  # the project is not an item
+            {"op": "add", "under": "ghost", "name": "New part", "depends_on": ["radio", "gone"]},
+            {"op": "set", "item": "new-part", "status": "done"},  # added just above
+        ],
+        suggestions=[{"name": "Idea", "under": "ghost"}],
+    )
+    assert updater.unknown_ids(_doc(), "demo", plan) == ["demo", "ghost", "gone"]
+
+
+def _job(home: Path, repo: Path, transcript: Path) -> Path:
+    job = home / ".workbench" / "jobs" / "1.json"
+    job.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"transcript_path": str(transcript)}
+    job.write_text(json.dumps({"payload": payload, "repo_top": str(repo)}), encoding="utf-8")
+    return job
+
+
+def test_made_up_id_gets_one_retry_with_the_real_ids(
+    demo: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import workbench.cli.agents as cli
+
+    monkeypatch.setattr(cli, "JOB_START_DELAY_SECONDS", 0)
+    replies = [
+        {"summary": "radio done", "ops": [{"op": "set", "item": item, "status": "done"}]}
+        for item in (WS, "radio-tx")
+    ]
+    prompts: list[str] = []
+
+    def fake_agent(_command: str, prompt: str) -> str:
+        prompts.append(prompt)
+        return json.dumps(replies[len(prompts) - 1])
+
+    monkeypatch.setattr(updater, "run_agent", fake_agent)
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(_user("finish the radio") + _assistant("Done."), encoding="utf-8")
+    res = runner.invoke(
+        app, ["auto-update", "--job", str(_job(demo["home"], demo["ws_repo"], transcript))]
+    )
+    assert res.exit_code == 0, res.output
+    assert len(prompts) == 2
+    assert f"these ids do not exist: {WS}." in prompts[1] and "radio-tx" in prompts[1]
+    log = (demo["home"] / ".workbench" / "logs" / "updater.log").read_text(encoding="utf-8")
+    assert f"update({WS}/radio-tx): radio done" in log and "skipped" not in log
+
+
+# ---------------------------------------------------------------------------
+# Health of the background updates
+# ---------------------------------------------------------------------------
+
+
+def test_failing_updates_are_counted_reported_once_a_day_and_cleared_by_a_success(
+    demo: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import workbench.cli.agents as cli
+
+    monkeypatch.setattr(cli, "JOB_START_DELAY_SECONDS", 0)
+    home, repo = demo["home"], demo["ws_repo"]
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(_user("hi") + _assistant("Hello."), encoding="utf-8")
+    path = updater.health_path(home)
+
+    def run() -> None:
+        res = runner.invoke(app, ["auto-update", "--job", str(_job(home, repo, transcript))])
+        assert res.exit_code == 0, res.output
+
+    def hook_message() -> str | None:
+        res = runner.invoke(app, ["hook-check"], input=json.dumps({"cwd": str(tmp_path)}))
+        return json.loads(res.output)["systemMessage"] if res.output.strip() else None
+
+    def expired(_command: str, _prompt: str) -> str:
+        raise updater.UpdaterError("updater command exited with code 1: OAuth session expired")
+
+    monkeypatch.setattr(updater, "run_agent", expired)
+    run()
+    run()
+    health = updater.read_health(path)
+    assert health is not None and health["failures"] == 2
+
+    message = hook_message()
+    assert message is not None
+    assert "2 updates failed" in message and "OAuth session expired" in message
+    assert hook_message() is None  # already told today
+
+    empty = json.dumps({"summary": "", "ops": [], "suggestions": []})
+    monkeypatch.setattr(updater, "run_agent", lambda _command, _prompt: empty)
+    run()
+    assert updater.read_health(path) is None and not path.exists()
+
+
+def test_status_reports_failing_updates_only_when_the_server_knows_the_health_file(
+    tmp_path: Path,
+) -> None:
+    from workbench.server.sync import ServerState
+
+    path = tmp_path / "updater-health.json"
+    updater.record_failure(path, "login expired", "2026-12-15T14:50:34")
+    known = ServerState(remote_url="", state_dir=tmp_path, updater_health=path)
+    assert known.get_status_dict()["updater_error"] == {
+        "failures": 1,
+        "since": "2026-12-15T14:50:34",
+        "message": "login expired",
+    }
+    unset = ServerState(remote_url="", state_dir=tmp_path)
+    assert unset.get_status_dict()["updater_error"] is None
