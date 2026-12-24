@@ -6,11 +6,12 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
 ### Added
 
 - **Installed skills update themselves:** after an upgrade, the first agent message replaces outdated Workbench skills, the Workbench section of `GEMINI.md` and the Gemini commands. A copy that was edited by hand is left alone and reported once; `workbench install` replaces it. `~/.workbench/installed.json` remembers what was installed.
 - **Failing background updates are reported:** when headless updates fail (for example after the agent's login expired), the coding agent shows a message once a day, and a dashboard running on the same machine (the desktop app or `workbench serve`) shows a banner until an update succeeds. `GET /api/status` has it as `updater_error`.
-
 - **claude.ai connector: search.** `find_items` finds the items a conversation is about across all projects and learning paths, with their full notes and what they are linked to, from a graph built in memory from the YAML. The data format does not change. See docs/web-connector.md section 1.6.
 - **claude.ai connector: create, delete and restore.** `create_card` makes a project or learning path, `delete_card` moves one to the bin, `delete_item` removes an item, and `restore_deleted` brings either back (an item from git history, to where it was). It cannot delete permanently or empty the bin. Set the two delete tools to ask for approval in claude.ai.
 - **claude.ai connector: dependencies.** Items added or updated from a chat can say what they need first.
@@ -23,10 +24,6 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 - **Daily local scan never started:** the macOS `launchd` job called `workbench` without its full path, which `launchd` cannot find. The job now uses the full path and is loaded right away instead of at the next login. Existing jobs are repaired automatically.
 - **Headless updates lost work on empty projects:** with no items to add under, the agent used the project's own id and the update was dropped. It can now add top-level areas, and a reply that uses ids that do not exist gets one second try with the list of real ids.
-
-### Removed
-
-- Unused code: the `elkjs` dependency (the map computes its own layout), a few functions and styles nothing used, and options left over from the connector's old tools.
 
 ## [0.7.0] - 2026-12-14
 
@@ -161,7 +158,8 @@ The first release. Everything below is new.
 - **Security:** write endpoints require `X-Workbench: 1` and JSON; a server listening on localhost rejects other `Host` names, blocking DNS rebinding.
 - **Releases:** one version number for the Python package, web UI and desktop app (`scripts/version.py`), this changelog, and a release workflow that builds the `.dmg`, the wheel and sdist, and the Docker image for each `v*` tag.
 
-[Unreleased]: https://github.com/user7217/workbench/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/user7217/workbench/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/user7217/workbench/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/user7217/workbench/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/user7217/workbench/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/user7217/workbench/compare/v0.4.0...v0.5.0
