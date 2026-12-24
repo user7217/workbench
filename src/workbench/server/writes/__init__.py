@@ -7,23 +7,26 @@ up to three fetch/rebase/validate/push attempts before resyncing. The Today's Wo
 (`set_today`) and its on/off switch (`set_today_enabled`) run the same worktree transaction
 (`_run_transaction`) on today.yaml, without the semantic diff: entries leaving that list is normal.
 The bin writes (`bin`) move whole project or learning path folders through the same transaction.
+`changes` saves several edits of one card in one commit, and `cards` creates a card.
 """
 
 from __future__ import annotations
 
 from workbench.server.writes._transaction import (
-    AllowedLearningStatus,
-    LearningWriteError,
     WriteError,
     WriteKind,
 )
 from workbench.server.writes.bin import (
+    delete_card,
     delete_learning_path,
     delete_project,
     purge_bin_entry,
     purge_expired_bin,
     restore_bin_entry,
+    restore_card,
 )
+from workbench.server.writes.cards import create_card
+from workbench.server.writes.changes import card_version, save_changes
 from workbench.server.writes.fields import (
     update_learning_fields,
     update_learning_item_fields,
@@ -37,9 +40,11 @@ from workbench.server.writes.fields import (
 from workbench.server.writes.structure import (
     add_learning_item,
     add_project_item,
+    delete_item,
     delete_project_item,
     move_learning_item,
     move_project_item,
+    restore_item,
     set_project_parent,
 )
 from workbench.server.writes.suggestions import (
@@ -50,13 +55,15 @@ from workbench.server.writes.suggestions import (
 from workbench.server.writes.today import set_today, set_today_enabled
 
 __all__ = [
-    "AllowedLearningStatus",
-    "LearningWriteError",
     "WriteError",
     "WriteKind",
     "add_learning_item",
     "add_project_item",
     "add_suggestion",
+    "card_version",
+    "create_card",
+    "delete_card",
+    "delete_item",
     "delete_learning_path",
     "delete_project",
     "delete_project_item",
@@ -67,6 +74,9 @@ __all__ = [
     "purge_bin_entry",
     "purge_expired_bin",
     "restore_bin_entry",
+    "restore_card",
+    "restore_item",
+    "save_changes",
     "set_project_parent",
     "set_today",
     "set_today_enabled",

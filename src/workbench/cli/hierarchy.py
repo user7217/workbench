@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import get_args
 
 import typer
-from ruamel.yaml.comments import CommentedMap
 
 from workbench import commitmsg
 from workbench.cli._common import _get_data_repo_dir, _open_project_worktree, _push_worktree
 from workbench.config import get_workbench_dir, load_local_config
+from workbench.edits import new_card
 from workbench.gitops import (
     GitError,
     create_worktree,
@@ -128,38 +128,27 @@ def _write_new_entry(
         if link_error:
             typer.echo(f"Error: {link_error}", err=True)
             raise typer.Exit(code=1)
-    today_date = parse_iso_date_for_yaml(datetime.date.today().isoformat())
-    cm = CommentedMap()
-    cm["schema_version"] = 1
-    cm["id"] = item_id
-    cm["name"] = name[:80]
-    cm["description"] = ""
-    cm["status"] = status
-    if learning:
-        target = wt_dir / "learning" / item_id / "path.yaml"
-        if target.exists():
-            typer.echo(f"Error: learning path '{item_id}' already exists.", err=True)
-            raise typer.Exit(code=1)
-        cm["updated"] = today_date
-        cm["references"] = []
-        cm["topics"] = []
-        dump_yaml_roundtrip(cm, target)
-        vres, _, _ = validate_learning_file(target, expected_dir_id=item_id)
-    else:
-        target = wt_dir / "projects" / item_id / "project.yaml"
-        if target.exists():
-            typer.echo(f"Error: project '{item_id}' already exists.", err=True)
-            raise typer.Exit(code=1)
-        if parent is not None:
-            cm["parent"] = parent
-            cm["under"] = under
-        cm["origin"] = "manual"
-        cm["updated"] = today_date
-        cm["repos"] = []
-        cm["links"] = []
-        cm["phases"] = []
-        dump_yaml_roundtrip(cm, target)
-        vres, _, _ = validate_project_file(target, expected_dir_id=item_id)
+    kind = "learning path" if learning else "project"
+    target = (
+        wt_dir / "learning" / item_id / "path.yaml"
+        if learning
+        else wt_dir / "projects" / item_id / "project.yaml"
+    )
+    if target.exists():
+        typer.echo(f"Error: {kind} '{item_id}' already exists.", err=True)
+        raise typer.Exit(code=1)
+    doc = new_card(
+        learning=learning,
+        card_id=item_id,
+        name=name[:80],
+        status=status,
+        updated=parse_iso_date_for_yaml(datetime.date.today().isoformat()),
+        parent=parent,
+        under=under,
+    )
+    dump_yaml_roundtrip(doc, target)
+    validate = validate_learning_file if learning else validate_project_file
+    vres, _, _ = validate(target, expected_dir_id=item_id)
     if not vres.ok:
         for err in vres.errors:
             typer.echo(f"Validation error: {err}", err=True)

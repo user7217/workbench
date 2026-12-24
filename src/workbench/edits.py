@@ -184,11 +184,6 @@ def locate_learning_item(doc: Any, item_id: str) -> Location | None:
     return None
 
 
-def find_learning_item(doc: Any, item_id: str) -> Any | None:
-    loc = locate_learning_item(doc, item_id)
-    return None if loc is None else loc.node
-
-
 def iter_learning_subtopics(doc: Any) -> Iterator[Any]:
     """Every subtopic node (any depth) under the learning path's topics."""
 
@@ -325,6 +320,15 @@ def roll_up_learning(doc: Any, item_id: str) -> RollUp:
     return _roll_up(_learning_ancestors(doc, item_id))
 
 
+def roll_up_learning_from(doc: Any, item_id: str) -> RollUp:
+    """Like roll_up_project_from, for a topic or subtopic that just lost a part."""
+    loc = locate_learning_item(doc, item_id)
+    if loc is None:
+        return []
+    step: _Step = (loc.node, ("subtopics",), Topic if loc.is_group else Subtopic)
+    return _roll_up([*_learning_ancestors(doc, item_id), step])
+
+
 def describe_roll_up(changes: RollUp) -> str:
     """Commit-subject suffix naming what a roll-up changed, e.g. "; mechanics done"."""
     if not changes:
@@ -402,6 +406,45 @@ def unique_id(base: str, taken: set[str]) -> str:
 def slug_for_item(name: str) -> str:
     # slugify_name falls back to "project"; an item with no usable characters is "item".
     return slugify_name(name) if re.search(r"[a-z0-9]", name.lower()) else "item"
+
+
+# ---------------------------------------------------------------------------
+# New cards
+# ---------------------------------------------------------------------------
+
+
+def new_card(
+    *,
+    learning: bool,
+    card_id: str,
+    name: str,
+    status: str,
+    updated: Any,
+    description: str = "",
+    parent: str | None = None,
+    under: str | None = None,
+) -> CommentedMap:
+    """The document of an empty project or learning path, keys in the order the files use."""
+    doc = CommentedMap()
+    doc["schema_version"] = 1
+    doc["id"] = card_id
+    doc["name"] = name
+    doc["description"] = yaml_text(description)
+    doc["status"] = status
+    if learning:
+        doc["updated"] = updated
+        doc["references"] = []
+        doc["topics"] = []
+        return doc
+    if parent is not None:
+        doc["parent"] = parent
+        doc["under"] = under
+    doc["origin"] = "manual"
+    doc["updated"] = updated
+    doc["repos"] = []
+    doc["links"] = []
+    doc["phases"] = []
+    return doc
 
 
 # ---------------------------------------------------------------------------

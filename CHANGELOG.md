@@ -6,6 +6,28 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+### Added
+
+- **Installed skills update themselves:** after an upgrade, the first agent message replaces outdated Workbench skills, the Workbench section of `GEMINI.md` and the Gemini commands. A copy that was edited by hand is left alone and reported once; `workbench install` replaces it. `~/.workbench/installed.json` remembers what was installed.
+- **Failing background updates are reported:** when headless updates fail (for example after the agent's login expired), the coding agent shows a message once a day, and a dashboard running on the same machine (the desktop app or `workbench serve`) shows a banner until an update succeeds. `GET /api/status` has it as `updater_error`.
+
+- **claude.ai connector: search.** `find_items` finds the items a conversation is about across all projects and learning paths, with their full notes and what they are linked to, from a graph built in memory from the YAML. The data format does not change. See docs/web-connector.md section 1.6.
+- **claude.ai connector: create, delete and restore.** `create_card` makes a project or learning path, `delete_card` moves one to the bin, `delete_item` removes an item, and `restore_deleted` brings either back (an item from git history, to where it was). It cannot delete permanently or empty the bin. Set the two delete tools to ask for approval in claude.ai.
+- **claude.ai connector: dependencies.** Items added or updated from a chat can say what they need first.
+
+### Changed
+
+- **claude.ai connector: changes are saved together.** `save_changes` replaces `set_item_status`, `update_item_notes`, `add_item` and the three learning tools, and makes one commit for up to 40 changes. It needs the version of the card that was read and refuses when the card changed since, saying how; it refuses new items that look like existing ones; and it names open items close to the ones that changed. `show_card` replaces `show_project` and `show_learning_path` and lists open items only. **What to do:** update the dashboard and the connector together, refresh the connector's tools in claude.ai, and upload the skill from `workbench web-skill` again.
+
+### Fixed
+
+- **Daily local scan never started:** the macOS `launchd` job called `workbench` without its full path, which `launchd` cannot find. The job now uses the full path and is loaded right away instead of at the next login. Existing jobs are repaired automatically.
+- **Headless updates lost work on empty projects:** with no items to add under, the agent used the project's own id and the update was dropped. It can now add top-level areas, and a reply that uses ids that do not exist gets one second try with the list of real ids.
+
+### Removed
+
+- Unused code: the `elkjs` dependency (the map computes its own layout), a few functions and styles nothing used, and options left over from the connector's old tools.
+
 ## [0.7.0] - 2026-12-14
 
 ### Changed

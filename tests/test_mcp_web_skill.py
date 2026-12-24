@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import zipfile
 from pathlib import Path
 
@@ -10,6 +11,8 @@ from typer.testing import CliRunner
 import workbench
 from workbench.cli import app
 from workbench.cli.web import WEB_SKILL_NAME, WEB_SKILL_TEMPLATE
+from workbench.mcp.client import AgentClient
+from workbench.mcp.server import build_server
 
 
 def _frontmatter(text: str) -> dict[str, str]:
@@ -39,8 +42,11 @@ def test_web_skill_writes_an_uploadable_zip(tmp_path: Path) -> None:
     assert set(meta) == {"name", "description"}
     assert meta["name"] == WEB_SKILL_NAME  # must match the folder name
     assert 0 < len(meta["description"]) <= 200  # claude.ai's limit for uploaded skills
-    for tool in ("list_projects", "show_project", "set_item_status", "add_item", "suggest_item"):
-        assert tool in text
+    # The skill explains every tool the connector has, by its real name
+    tools = asyncio.run(build_server(AgentClient("/nowhere.sock")).list_tools())
+    assert len(tools) == 9
+    for tool in tools:
+        assert f"{tool.name}(" in text, tool.name
 
 
 def test_web_skill_zip_is_reproducible(tmp_path: Path) -> None:

@@ -1,9 +1,9 @@
 # Workbench — claude.ai Connector (Remote MCP Server)
 
 Chats on claude.ai (web, desktop and mobile) can record progress on the dashboard through a
-**custom connector**: a small remote MCP server that exposes a handful of tools (list and show
-projects, set a status, replace notes, add an item, file a suggestion). This guide covers how it
-is locked down and how to set it up on the home server.
+**custom connector**: a small remote MCP server that exposes a handful of tools (search and show
+projects and learning paths, save changes to them, create, delete to the bin and restore, file a
+suggestion). This guide covers how it is locked down and how to set it up on the home server.
 
 The server code is `src/workbench/mcp/`, its container is `packaging/mcp/`, and the matching
 claude.ai skill comes from `workbench web-skill`.
@@ -44,7 +44,7 @@ Each layer limits what the next one can be asked to do:
 | **Rootless container as `mcpsvc`** | Container root is host uid 1001, an unprivileged user; read-only root filesystem, all capabilities dropped, `no-new-privileges`, memory/CPU/process limits | A compromised server process gaining host privileges or filling the host |
 | **Host firewall for uid 1001** | nftables drops everything `mcpsvc` sends to private address ranges and redirects its DNS to 1.1.1.1 | The container reaching the LAN, the dashboard's HTTP port, the router, or Tailscale |
 | **Socket-only path to the dashboard** | The only way to the dashboard is a Unix socket file, mode 0600, owned by uid 1001 | Anything other than `mcpsvc`'s processes talking to the agent API |
-| **Restricted agent API** | Reads, status and notes changes, new items and suggestions only; every input validated; ids checked against the slug pattern | Deleting, moving or renaming anything, or reaching any other dashboard route |
+| **Restricted agent API** | Reads and search, item changes, suggestions, new projects and learning paths, deletes that can be restored; every input validated; ids checked against the slug pattern | Permanently deleting, emptying the bin, moving or renaming anything, or reaching any other dashboard route |
 | **`web(...)` commits** | Every write is its own commit in `workbench-data`, labelled `web(<project>/<item>): ...` | Silent changes: every edit can be reviewed and reverted with git |
 
 The container holds no GitHub deploy key and has no repository access: the dashboard does the
@@ -118,21 +118,48 @@ section 2.6 exempts `/authorize`, `/consent` and `/auth/callback`.
 
 ### 1.5 Tools
 
+A **card** is a project or a learning path.
+
 | Tool | What it does |
 | :--- | :--- |
-| `list_projects` | Projects and learning paths: id, name, status; child projects show their parent |
-| `show_project` | One project as a compact outline: phases or topics, then items (status, name, id, summary, notes, dependencies), plus the inbox |
-| `show_learning_path` | One learning path: topics and subtopics with status, id and notes |
-| `set_item_status` | A project item's status (`not_started`, `in_progress`, `done`, `parked`), and optionally its notes |
-| `update_item_notes` | Replace a project item's notes and/or summary |
-| `add_item` | A new item under a phase, topic or item (`parent_id`), or a new top-level group |
+| `list_projects` | Every card: id, name, status, last change; child projects show their parent. Also what is in the bin |
+| `find_items` | Searches every card (or one) for the items a conversation is about: the best matches with their full notes, the items linked to them, and each card's version |
+| `show_card` | A card as an outline of its open items, with finished and deeper ones counted, or one item in full with its dependencies both ways |
+| `save_changes` | Up to 40 changes to one card in one commit: status, notes, summary and dependencies of existing items, and new items |
 | `suggest_item` | A suggestion in the project's inbox, for the owner to keep or dismiss |
-| `set_learning_item_status` | A learning topic's or subtopic's status (`not_started`, `in_progress`, `done`) |
-| `update_learning_item_notes` | Replace a learning item's notes and/or summary |
+| `create_card` | A new, empty project or learning path |
+| `delete_card` | Moves a project or learning path to the bin ([reference.md](reference.md#8-the-bin-bin)) |
+| `delete_item` | Removes an item and everything in it |
+| `restore_deleted` | Brings back a card from the bin, or a deleted item from git history to where it was |
 
-There are no delete, move or rename tools. Names are limited to 80 characters, summaries to 300
-and notes to 1000; ids must match the slug pattern. Errors from the dashboard (for example an
-unknown item id) reach the model with the dashboard's own message.
+There are no rename, move, purge or empty-the-bin tools. Names are limited to 80 characters,
+summaries to 300 and notes to 1000; ids must match the slug pattern. Errors from the dashboard
+(for example an unknown item id) reach the model with the dashboard's own message.
+
+### 1.6 Finding items: the graph
+
+The YAML files in `workbench-data` stay the only stored form. After each sync the dashboard turns
+its snapshot into a graph in memory (`src/workbench/graph.py`): every card and item is a node, and
+the links are what the data already says (part of, needs, child project, related project). It is
+rebuilt in milliseconds when the data changes and never written anywhere.
+
+`find_items` ranks items by keywords and follows the links of the best matches one step, so an
+item that shares no word with the conversation still turns up when it depends on one that does.
+
+### 1.7 What keeps a chat from writing blindly
+
+- **Read before write.** `save_changes` needs the card's `version`, which only `find_items`,
+  `show_card`, `create_card` and the previous save print. If the card's items changed after that
+  version was read, nothing is saved and the answer lists what changed.
+- **No lookalikes.** A new item or card whose name is nearly that of an existing one is refused,
+  unless the chat names the existing one in `different_from`. In a learning path, only items under
+  the same topic are compared.
+- **All or nothing.** One refused change saves none of them.
+- **A look at the neighbours.** After a save, the answer names open items linked to or worded like
+  the ones that changed, and repeats long notes that were replaced.
+- **Deletes need the name.** `delete_card` and `delete_item` take the name as well as the id and
+  refuse when they do not match. Deleting an item is refused while another item depends on it or a
+  child project sits under it.
 
 ---
 
@@ -280,13 +307,16 @@ whether Cloudflare blocked or challenged the requests.
 3. **Connect**: the browser opens the connector's consent page (check that it names claude.ai's
    callback), then GitHub's sign-in for the `Workbench connector` app. Sign in with the allowed
    account. Any other GitHub account ends in a failed connection.
-4. Optional: on the connector's page, set the write tools to ask for approval under **Tool
-   permissions**.
+4. On the connector's page, under **Tool permissions**, set `delete_card` and `delete_item` to
+   ask for approval every time. Text in a web page or file opened in a chat can try to make the
+   model delete something, and this is the step that puts a person in between. Optional: the same
+   for the other write tools.
 
 ### 2.8 Upload the skill
 
-The skill tells claude.ai's model when and what to record (the smallest change, the tree built
-with `parent_id`, its own ideas as suggestions, the status and privacy rules). On a machine with
+The skill tells claude.ai's model when and what to record (search first, update what is there
+before adding, its own ideas as suggestions, deletes only on request, the status and privacy
+rules). On a machine with
 Workbench installed:
 
 ```bash
@@ -306,6 +336,17 @@ docker exec workbench-mcp python -c "import urllib.request as u; print(u.urlopen
 Then ask a chat to list the Workbench projects. A write shows up as a `web(...)` commit in
 `workbench-data` and on the dashboard.
 
+### 2.10 Updating
+
+The dashboard and the connector are separate images and must run the same version:
+
+1. Update the dashboard, then the connector.
+2. In claude.ai, open the connector's page and refresh its tools, or disconnect and connect it
+   again, so new and renamed tools appear. Check **Tool permissions** afterwards.
+3. Run `workbench web-skill` again and replace the uploaded skill.
+
+Between the two updates the tools answer `Not found`; nothing is changed.
+
 ---
 
 ## 3. Undo, revoke and rotate
@@ -313,6 +354,7 @@ Then ask a chat to list the Workbench projects. A write shows up as a `web(...)`
 | Goal | How |
 | :--- | :--- |
 | Undo one change | On the laptop, `workbench history <project>` lists recent commits with their SHAs; `workbench undo <sha>` reverts the `web(...)` commit in `workbench-data` and pushes. The dashboard picks it up on its next sync |
+| Bring back something deleted | Ask the chat to restore it, or use the dashboard's bin or `workbench restore <id>` for a project or learning path |
 | Stop claude.ai using it | Remove the connector in claude.ai (**Customize > Connectors**, connector menu, **Remove**) |
 | Revoke every token now | github.com **Settings > Applications > Authorized OAuth Apps > Workbench connector > Revoke**: the connector's account check fails within 5 minutes (the cache) and every request gets 401 |
 | Sign everyone out and wipe state | Set a new `WORKBENCH_MCP_SECRET_KEY` and `docker compose up -d`; optionally `docker compose down -v` first to delete the old store |
@@ -333,5 +375,7 @@ Then ask a chat to list the Workbench projects. A write shows up as a `web(...)`
   Anthropic's page.
 - **A stolen claude.ai token** (the JWT) works until the GitHub grant is revoked or the key is
   rotated, and only for the tools above; every change it makes is a revertable commit.
-- **Prompt injection** in a chat can make the model call the write tools. The skill limits what
-  it records, and claude.ai's per-tool approval setting can require confirmation for writes.
+- **Prompt injection**: text in a page or file can make the model call the write tools. Nothing it
+  can do is permanent: every change is a commit, cards go to the bin and items can be restored.
+  The skill limits what it records and deletes, and claude.ai's per-tool approval (section 2.7)
+  asks before a delete.

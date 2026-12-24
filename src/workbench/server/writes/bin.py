@@ -2,7 +2,8 @@
 
 Each write runs the shared worktree transaction (`_run_transaction`): the whole folder moves in
 one commit with the links to it removed (see workbench.bin), the repo is validated after the
-rebase, and the commit is pushed. Not offered on the agent socket (claude.ai connector).
+rebase, and the commit is pushed. The claude.ai connector may delete and restore (`delete_card`,
+`restore_card`), never purge.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from workbench.server.writes._transaction import (
     _require_body,
     _run_transaction,
 )
+from workbench.server.writes.structure import check_name
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +65,41 @@ def delete_project(state: ServerState, project_id: str, body: object) -> WriteRe
 def delete_learning_path(state: ServerState, path_id: str, body: object) -> WriteResult:
     """Move a learning path to the bin (needs confirm: true)."""
     return _delete(state, "learning", path_id, body)
+
+
+def delete_card(
+    state: ServerState, card_kind: wbbin.BinKind, card_id: str, name: str
+) -> WriteResult:
+    """Move a project or learning path to the bin for the claude.ai connector.
+
+    `name` must be the card's name, so an id that names another card than was meant is refused.
+    """
+    _require_slug(card_id, "card id")
+    moved: dict[str, Any] = {}
+
+    def edit(wt_dir: Path) -> str:
+        result = wbbin.move_to_bin(
+            wt_dir, card_kind, card_id, retention_days=state.bin_retention_days
+        )
+        check_name(name, result.name, card_id)
+        moved.update(entry=result.entry, purge_at=result.purge_at, detached=result.detached)
+        return wbbin.delete_message(result, "web")
+
+    return _run_transaction(state, f"delete-{card_id}", edit), moved
+
+
+def restore_card(state: ServerState, card_id: str) -> WriteResult:
+    """Move the newest bin entry of a project or learning path back, for the claude.ai connector."""
+    _require_slug(card_id, "card id")
+    restored: dict[str, Any] = {}
+
+    def edit(wt_dir: Path) -> str:
+        entry = wbbin.find_entry(wt_dir, card_id)
+        result = wbbin.restore_entry(wt_dir, entry.kind, entry.entry)
+        restored.update(kind=result.kind, id=result.id)
+        return wbbin.restore_message(result, "web")
+
+    return _run_transaction(state, "restore", edit), restored
 
 
 def restore_bin_entry(state: ServerState, kind: str, entry: str, body: object) -> WriteResult:
