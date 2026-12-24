@@ -253,20 +253,22 @@ git clone https://github.com/user7217/workbench ~/workbench   # once
 docker network create workbench-web                  # once
 docker network connect workbench-web <cloudflared>   # once: the existing tunnel container
 cd ~/workbench/packaging/mcp
-docker compose up -d --build
-docker compose logs -f workbench-mcp                 # "Workbench MCP server: https://.../mcp"
+./update.sh                                          # "The connector is running: workbench ..."
+docker compose logs --tail 20 workbench-mcp          # "Workbench MCP server: https://.../mcp"
 ```
 
-`docker compose build` runs `docker build -f packaging/mcp/Dockerfile ..` from the repository
-root; the image installs the package with its `mcp` extra from `uv.lock`. No port is
-published. If Docker reports that CPU or memory limits are unsupported, the user's systemd
+`update.sh` pulls the code, builds the image from `packaging/mcp/Dockerfile`, starts it and waits
+until it answers. The image installs the package with its `mcp` extra from `uv.lock`. It is built
+over the host's network, because the host firewall (section 1.2) can cut build containers off from
+their DNS server (`dns error` while downloading packages); the running connector does not use the
+host's network. No port is published. If Docker reports that CPU or memory limits are unsupported, the user's systemd
 instance does not delegate those cgroup controllers to rootless Docker (`Delegate=cpu cpuset io
 memory pids` in a drop-in for `user@.service`, see Docker's rootless documentation).
 
 The `cloudflared` container must also get `workbench-web` back if it is recreated; adding the
 network to its own compose file (as an external network) makes that permanent.
 
-To update: `git pull && docker compose up -d --build` in the same directory. Sign-ins survive
+To update: `./update.sh` in the same directory. Sign-ins survive
 (section 1.4).
 
 ### 2.6 Cloudflare
@@ -341,7 +343,7 @@ Then ask a chat to list the Workbench projects. A write shows up as a `web(...)`
 
 The dashboard and the connector are separate images and must run the same version:
 
-1. Update the dashboard, then the connector.
+1. Update the dashboard, then the connector (`./update.sh`, section 2.5).
 2. In claude.ai, open the connector's page and refresh its tools, or disconnect and connect it
    again, so new and renamed tools appear. Check **Tool permissions** afterwards.
 3. Run `workbench web-skill` again and replace the uploaded skill.

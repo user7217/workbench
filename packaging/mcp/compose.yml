@@ -4,7 +4,7 @@
 #   docker network create workbench-web                 # once
 #   docker network connect workbench-web <cloudflared>  # once: the existing tunnel container
 #   cp .env.example .env && chmod 600 .env              # then fill it in
-#   docker compose up -d --build
+#   ./update.sh                                         # builds and starts it; also for updates
 #
 # No ports are published: cloudflared reaches the server over the workbench-web network, and the
 # Cloudflare public hostname points at http://workbench-mcp:8000.
