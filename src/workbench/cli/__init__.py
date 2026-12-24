@@ -11,9 +11,11 @@ import typer
 from workbench import __version__
 from workbench.cli import (
     agents,
+    ai,
     bin,
     demo,
     discover,
+    fill,
     hierarchy,
     history,
     items,
@@ -44,7 +46,20 @@ def _main(
     """Workbench CLI — personal inventory of software projects and learning paths."""
 
 
-for _commands in (projects, hierarchy, bin, items, discover, history, agents, server, setup, web):
+for _commands in (
+    projects,
+    hierarchy,
+    bin,
+    items,
+    discover,
+    fill,
+    history,
+    agents,
+    ai,
+    server,
+    setup,
+    web,
+):
     app.add_typer(_commands.app)
 app.add_typer(bin.bin_app, name="bin")
 app.add_typer(learning.learning_app, name="learning")

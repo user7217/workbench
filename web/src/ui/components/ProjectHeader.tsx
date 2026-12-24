@@ -14,6 +14,7 @@ import {
   type Project,
 } from "@workbench-core";
 import { MoveToBinButton } from "./BinControls";
+import { BuildSoFar } from "./BuildSoFar";
 import { ChildProjectRows } from "./ChildProjects";
 import { EditableField } from "./Editing";
 import { StatusMenu } from "./StatusMenu";
@@ -117,6 +118,7 @@ export function ProjectHeader({ project: activeProject }: { project: Project }) 
       >
         <p className="centre-project-desc">{activeProject.description}</p>
       </EditableField>
+      <BuildSoFar project={activeProject} />
       {(activeProject.links || []).length > 0 && (
         <div className="detail-links">
           {(activeProject.links || []).map((lnk) => (

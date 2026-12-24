@@ -6,13 +6,13 @@ Flow (update_mode = "headless" in ~/.workbench/config.toml):
         files or HEAD changed since the last message -> write a job file, start
         `workbench auto-update --job <file>` in the background, never block the session
     workbench auto-update (cli/agents.py)
-        read the last exchange from the transcript, build a prompt with the project's full
-        entry and the repo changes, run `updater_command` (prompt on stdin, JSON on stdout),
-        check the reply, apply it in one worktree and push one `update(...)` commit
+        read the last exchange from the transcript, build a prompt with the project's numbered
+        items and the repo changes (choices.py), run `updater_command` (prompt on stdin, JSON on
+        stdout), check the reply, apply it in one worktree and push one `update(...)` commit
 
-The agent gets no tools. It only answers with JSON: `set` and `add` operations on existing
-items plus suggestions for the inbox. Workbench checks and applies them itself, so the agent
-can never touch code, rename or remove anything, and every change is one undoable commit.
+The agent gets no tools. It only answers with JSON: changes to items it picks by number, new
+items, and suggestions for the inbox. Workbench checks and applies them itself, so the agent can
+never touch code, rename or remove anything, and every change is one undoable commit.
 """
 
 from __future__ import annotations
@@ -32,7 +32,9 @@ from pathlib import Path
 from typing import Any
 
 from workbench import edits
+from workbench.agents.code_links import link_commits
 from workbench.config import get_workbench_dir
+from workbench.privacy import scan_text_value
 
 # Set in the agent's environment so its own Stop hook never starts another update.
 UPDATER_ENV_VAR = "WORKBENCH_UPDATER"
@@ -45,57 +47,6 @@ PREVIOUS_REPLY_CHARS = 3000
 TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
 SET_FIELDS = ("status", "notes", "summary")
 ADD_FIELDS = ("under", "name", "status", "summary", "notes", "depends_on")
-
-PROMPT_TEMPLATE = """\
-You keep a project's entry on Workbench (a dashboard of projects) up to date after one message
-of a coding session. Reply with ONLY a JSON object, no prose and no code fence:
-
-{{"summary": "<=70 chars: what changed", "ops": [...], "suggestions": [...]}}
-
-ops (at most {max_ops}), each one of:
-  {{"op": "set", "item": "<existing id>", "status": "...", "notes": "...", "summary": "..."}}
-      status, notes and summary are each optional; give only what changed
-  {{"op": "add", "under": "<existing id, an id added earlier in this list, or null>", "name": "...",
-   "status": "...", "summary": "...", "notes": "...", "depends_on": ["<component ids>"]}}
-suggestions (at most {max_suggestions}): {{"name": "...", "summary": "...", "under": "<existing id or null>"}}
-
-Rules:
-- Record only what THIS message did or decided. Use the entry's summaries to find where it belongs.
-- Statuses: done only when built and working (tests passed or the user saw it work);
-  in_progress when partly built; not_started for planned work; parked when the user put it on hold.
-- If an item already covers the work, "set" it; "add" only for new work the user asked for or
-  agreed to, or a problem actually found. Put a new item under the deepest item it belongs to,
-  not at the top; link work it needs first with depends_on (component ids).
-- "under": null adds a new top-level area. Use it only when no existing item fits, or when the
-  entry has no items yet. The project id ({project_id}) is not an item: never use it as
-  "item" or "under".
-- notes replace the item's notes: current state and the next concrete step (<= 1000 chars).
-  summary: what it is and why it is needed (<= 300 chars).
-- Next steps the assistant proposed that the user has not agreed to go in "suggestions", never in
-  "ops". If the user's message picks earlier suggestions ("yes, do 1 and 3"), those are agreed.
-- Never rename or remove anything. Use ids exactly as they appear in the entry.
-- Never include secrets, API keys, file paths, emails, IP addresses, pasted logs or error output,
-  or personal information.
-- If nothing worth recording happened (refactor, formatting, discussion that settled nothing),
-  reply {{"summary": "", "ops": [], "suggestions": []}}.
-
-Project: {project_id}
-Focus (where work was happening): {focus}
-
-Entry (project.yaml):
-{entry}
-Repo changes:
-{repo_changes}
-
-Previous assistant reply (context only, may be cut):
-{previous_reply}
-
-User message:
-{user}
-
-Assistant reply:
-{reply}
-"""
 
 
 class UpdaterError(RuntimeError):
@@ -234,34 +185,8 @@ def cut(text: str, limit: int) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Prompt, agent and reply
+# Running the agent (what it is asked and how its reply is read: choices.py)
 # ---------------------------------------------------------------------------
-
-
-def build_prompt(
-    project_id: str, entry_yaml: str, exchange: Exchange, repo_changes: str, focus: str | None
-) -> str:
-    return PROMPT_TEMPLATE.format(
-        max_ops=MAX_OPS,
-        max_suggestions=MAX_SUGGESTIONS,
-        project_id=project_id,
-        focus=focus or "none",
-        entry=entry_yaml.rstrip() + "\n",
-        repo_changes=repo_changes.strip() or "(none)",
-        previous_reply=cut(exchange.previous_reply, PREVIOUS_REPLY_CHARS) or "(none)",
-        user=cut(exchange.user, USER_CHARS),
-        reply=cut(exchange.reply, REPLY_CHARS) or "(none)",
-    )
-
-
-def build_retry_prompt(prompt: str, unknown: list[str], known: list[str]) -> str:
-    """The same prompt again, naming the ids that do not exist and every id that does."""
-    return (
-        f"{prompt}\n\nYour previous reply was rejected: these ids do not exist: "
-        f"{', '.join(unknown)}.\nThe only existing ids are: {', '.join(known) or '(none yet)'}.\n"
-        'Pick from those, or use "under": null for a new top-level area. '
-        "Reply again with the complete JSON object."
-    )
 
 
 def command_available(command: str, env: dict[str, str] | None = None) -> bool:
@@ -306,32 +231,12 @@ def run_agent(command: str, prompt: str, timeout_seconds: float = 180.0) -> str:
 
 @dataclass
 class Plan:
+    """What to record: `set` and `add` operations, suggestions, and {commit: the item it built}."""
+
     summary: str
     ops: list[dict[str, Any]]
     suggestions: list[dict[str, Any]]
-
-
-def parse_reply(text: str) -> Plan:
-    """Parse the agent's JSON reply (a code fence or text around the object is tolerated)."""
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        raise UpdaterError("agent reply has no JSON object")
-    try:
-        data = json.loads(text[start : end + 1])
-    except json.JSONDecodeError as exc:
-        raise UpdaterError(f"agent reply is not valid JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise UpdaterError("agent reply is not a JSON object")
-    ops = data.get("ops") or []
-    suggestions = data.get("suggestions") or []
-    if not isinstance(ops, list) or not isinstance(suggestions, list):
-        raise UpdaterError("'ops' and 'suggestions' must be lists")
-    summary = data.get("summary")
-    return Plan(
-        summary=" ".join(summary.split())[:100] if isinstance(summary, str) else "",
-        ops=[op for op in ops if isinstance(op, dict)][:MAX_OPS],
-        suggestions=[s for s in suggestions if isinstance(s, dict)][:MAX_SUGGESTIONS],
-    )
+    commits: dict[str, str] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -350,7 +255,7 @@ class Applied:
 LIMITS = {"name": 80, "summary": 300, "notes": 1000}
 
 
-def _text(value: Any, limit: int | None = None) -> str | None:
+def clean_text(value: Any, limit: int | None = None) -> str | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
@@ -359,24 +264,31 @@ def _text(value: Any, limit: int | None = None) -> str | None:
     return text
 
 
-def _norm(name: str) -> str:
+def require_private(fields: dict[str, Any]) -> None:
+    """Refuse a text the push's privacy scan would refuse, so only this one entry is lost."""
+    for key, value in fields.items():
+        if isinstance(value, str) and (issues := scan_text_value(value, key)):
+            raise edits.EditError(f"its {key} contains {issues[0].pattern_type}")
+
+
+def norm_name(name: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", name.lower()).split())
 
 
-def _known_names(doc: Any) -> set[str]:
+def known_names(doc: Any) -> set[str]:
     """Normalized names of every item and suggestion, so nothing is filed twice."""
     names: set[str] = set()
 
     def walk(node: Any) -> None:
         for child in edits.children(node, edits.ITEM_LIST_KEYS):
             if isinstance(child.get("name"), str):
-                names.add(_norm(child["name"]))
+                names.add(norm_name(child["name"]))
             walk(child)
 
     walk(doc)
     for sug in doc.get("suggestions") or []:
         if isinstance(sug, dict) and isinstance(sug.get("name"), str):
-            names.add(_norm(sug["name"]))
+            names.add(norm_name(sug["name"]))
     return names
 
 
@@ -405,7 +317,7 @@ def unknown_ids(doc: Any, project_id: str, plan: Plan) -> list[str]:
             deps = op.get("depends_on")
             for dep in deps if isinstance(deps, list) else []:
                 check(dep)
-            if name := _text(op.get("name"), LIMITS["name"]):
+            if name := clean_text(op.get("name"), LIMITS["name"]):
                 ids.add(edits.slug_for_item(name))
     for sug in plan.suggestions:
         check(_parent_id(sug.get("under"), project_id, existing))
@@ -414,8 +326,10 @@ def unknown_ids(doc: Any, project_id: str, plan: Plan) -> list[str]:
 
 def _apply_set(doc: Any, project_id: str, op: dict[str, Any], out: Applied) -> None:
     item = op.get("item")
-    status = _text(op.get("status"))
-    fields = {k: v for k in ("notes", "summary") if (v := _text(op.get(k), LIMITS[k])) is not None}
+    status = clean_text(op.get("status"))
+    fields = {
+        k: v for k in ("notes", "summary") if (v := clean_text(op.get(k), LIMITS[k])) is not None
+    }
     edits.require_project_item(doc, project_id, item)
     if status is not None:
         edits.require_status(status, edits.PHASE_STATUSES)
@@ -436,8 +350,8 @@ def _apply_add(doc: Any, project_id: str, op: dict[str, Any], out: Applied) -> N
     under = _parent_id(op["under"], project_id, edits.collect_item_ids(doc))
     if under is not None and not isinstance(under, str):
         raise edits.EditError("'under' must be an item id or null")
-    name = _text(op.get("name"), LIMITS["name"]) or ""
-    if _norm(name) in _known_names(doc):
+    name = clean_text(op.get("name"), LIMITS["name"]) or ""
+    if norm_name(name) in known_names(doc):
         raise edits.EditError(f"an item named '{name}' already exists")
     deps = op.get("depends_on")
     new_id, _ = edits.add_project_item(
@@ -445,9 +359,9 @@ def _apply_add(doc: Any, project_id: str, op: dict[str, Any], out: Applied) -> N
         project_id,
         parent_id=under,
         name=name,
-        status=_text(op.get("status")) or "not_started",
-        summary=_text(op.get("summary"), LIMITS["summary"]) or "",
-        notes=_text(op.get("notes"), LIMITS["notes"]) or "",
+        status=clean_text(op.get("status")) or "not_started",
+        summary=clean_text(op.get("summary"), LIMITS["summary"]) or "",
+        notes=clean_text(op.get("notes"), LIMITS["notes"]) or "",
         # Only components can depend on others, so a top-level area drops them
         depends_on=(
             [d for d in deps if isinstance(d, str)] if under and isinstance(deps, list) else None
@@ -466,6 +380,7 @@ def apply_plan(doc: Any, project_id: str, plan: Plan, today: str) -> Applied:
         try:
             if unknown:
                 raise edits.EditError(f"unexpected fields {sorted(unknown)}")
+            require_private(op)
             if kind == "set":
                 _apply_set(doc, project_id, op, out)
             elif kind == "add":
@@ -477,23 +392,27 @@ def apply_plan(doc: Any, project_id: str, plan: Plan, today: str) -> Applied:
                 f"{kind or '?'} {op.get('item') or op.get('name') or ''}: {exc}".strip()
             )
     for sug in plan.suggestions:
-        name = _text(sug.get("name"), LIMITS["name"]) or ""
+        name = clean_text(sug.get("name"), LIMITS["name"]) or ""
         under = _parent_id(sug.get("under"), project_id, edits.collect_item_ids(doc))
         under = under if isinstance(under, str) else None
         try:
-            if _norm(name) in _known_names(doc):
+            require_private({k: sug.get(k) for k in ("name", "summary")})
+            if norm_name(name) in known_names(doc):
                 raise edits.EditError("already on the dashboard")
             new_id = edits.add_suggestion(
                 doc,
                 project_id,
                 name=name,
-                summary=_text(sug.get("summary"), LIMITS["summary"]) or "",
+                summary=clean_text(sug.get("summary"), LIMITS["summary"]) or "",
                 under=under,
                 added=today,
             )
             out.changes.append(f"suggest {new_id}")
         except (edits.EditError, TypeError, ValueError) as exc:
             out.skipped.append(f"suggestion {name}: {exc}")
+    for item_id, sha in link_commits(doc, plan.commits):
+        out.changes.append(f"{item_id}: commit {sha[:7]}")
+        out.touched.append(item_id)
     return out
 
 
@@ -501,7 +420,9 @@ def commit_scope_and_summary(project_id: str, plan: Plan, applied: Applied) -> t
     """Scope `<project>/<item>` when one item was touched, else `<project>`; the agent's summary."""
     touched = list(dict.fromkeys(applied.touched))
     scope = f"{project_id}/{touched[0]}" if len(touched) == 1 else project_id
-    summary = plan.summary or "; ".join(applied.changes)
+    summary = plan.summary
+    if not summary or scan_text_value(summary, "summary"):
+        summary = "; ".join(applied.changes)
     return scope, summary[:100]
 
 

@@ -12,6 +12,8 @@ from __future__ import annotations
 from collections import deque
 from typing import Any
 
+from workbench.progress import format_progress
+
 DESCRIPTION_LIMIT = 240
 SUMMARY_LIMIT = 160
 # Replaced notes longer than this are repeated after a save, so nothing in them is lost unseen
@@ -198,6 +200,8 @@ def format_card(data: dict[str, Any]) -> str:
     if card.get("related_projects"):
         lines.append(f"Related projects: {', '.join(str(r) for r in card['related_projects'])}")
     items = _below(card)
+    if items and (progress := format_progress(data.get("progress") or {})):
+        lines += ["", *progress]
     lines += ["", f"Items, {_count(items)} (give an item_id to see one in full):"]
     if items:
         lines += _tree(card, MAX_LINES)

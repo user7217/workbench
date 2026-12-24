@@ -39,7 +39,7 @@
  *   countLearningDescendants, getLearningDependencies, getLearningDependents, buildParentIndex, buildChildIndex,
  *   childProjectsAt, isChildProject, isListedProject, ROOT_SLOT, projectUsesPhases,
  *   isNewDiscoveredProject, getItemShortDescription, sortByName, sortByRecent, matchesQuery, filterByQuery,
- *   getRelatedLearning, getRelatedProjects, getComponentDetailItems, getLearningSubtopicItems,
+ *   getRelatedLearning, getRelatedProjects, getComponentDetailItems, getRepoUrl, getLearningSubtopicItems,
  *   projectTree, learningTree, PROJECT_NODE_PREFIX, parseProjectNodeId, mapProjectItem,
  *   mapLearningItem, locateItemPlacement, applyTextFields, readTextFields, changedTextFields, subtreeIds.
  * - Bin (pure helpers): binOf, binDaysLeft, binRetentionDays, binImpact, binKindLabel, binEntryId,
@@ -106,6 +106,7 @@ export {
   binUrls,
   ApiError,
   type BinEntry,
+  type BuildProgress,
   type BinKind,
   type SnapshotData,
   type SyncStatus,

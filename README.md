@@ -225,6 +225,9 @@ workbench learning export signal-processing
 | `workbench setup` | Interactive wizard: configures `~/.workbench/config.toml`, clones `workbench-data`, and installs agent hooks/skills |
 | `workbench install --home ~ --claude --gemini` | Install or refresh Claude Code / Gemini CLI skills, hooks, and the macOS `launchd` discovery job |
 | `workbench show [--id <project>] [--brief] [--item <id>]` | Print a project's full YAML, a compact 1-line-per-item summary (`--brief`), or a single subtree (`--item`) |
+| `workbench fill [<id>...] [--dry-run]` | Fill blank cards from their repos' README, planning files, file names and commits, using the AI chosen in `workbench ai` |
+| `workbench ai` | Choose the AI for background work (Claude, another program or none), what it may do, and which repos it never sees |
+| `workbench summary [--id <project>]` | Show the build so far: done, in progress, blocked, ready to start and recently changed |
 | `workbench focus [--set <project>[/<item>]] [--clear]` | View, set, or clear the item this repository is working on (used as a hint by the hook) |
 | `workbench set <project> <item-id> [options]` | Update an item's `--status`, `--name`, `--summary`, `--notes`, or `--depends-on` and push in one step |
 | `workbench add <project> [--under <id>] --name <text> [options]` | Add a top-level phase/topic, or a nested component with `--under`; also takes `--id`, `--status`, `--summary`, `--notes`, `--depends-on` |

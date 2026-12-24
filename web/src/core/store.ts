@@ -31,6 +31,7 @@ import {
   todayEnabledUrl,
   todayUrl,
   type BinEntry,
+  type BuildProgress,
   type BinKind,
   type SnapshotData,
   type SyncStatus,
@@ -47,6 +48,7 @@ import {
   findItemStatus,
   findLearningItem,
   getComponentDetailItems,
+  getRepoUrl,
   getDependencies,
   getDependents,
   getLearningDependencies,
@@ -445,6 +447,8 @@ export interface WorkbenchView extends ProjectIndexes {
   isInToday: (entry: TodayEntry) => boolean;
   /** Deleted projects and learning paths in the bin, newest first ([] on older servers). */
   bin: BinEntry[];
+  /** The build so far of a project; undefined from an older server or before the first sync. */
+  buildProgress: (projectId: string) => BuildProgress | undefined;
   /** How many days a new delete is likely to stay in the bin (see `binRetentionDays`). */
   binRetentionDays: number;
 }
@@ -541,7 +545,9 @@ export function selectView(state: WorkbenchState): WorkbenchView {
     componentIndex: componentIndexOf,
     dependenciesOf: (project, comp) => getDependencies(componentIndexOf(project), comp),
     dependentsOf: (project, compId) => getDependents(componentIndexOf(project), compId),
-    componentDetails: (project, comp) => getComponentDetailItems(comp, componentIndexOf(project)),
+    buildProgress: (projectId) => snapshot.progress?.[projectId],
+    componentDetails: (project, comp) =>
+      getComponentDetailItems(comp, componentIndexOf(project), getRepoUrl(project)),
     subtopicDetails: (pathId, sub) => {
       const lp = snapshot.learning.find((l) => l.id === pathId);
       return getLearningSubtopicItems(
@@ -1496,4 +1502,12 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
   };
 }
 
-export type { BinEntry, BinKind, SnapshotData, SyncStatus, WriteResult, WorkbenchApi };
+export type {
+  BinEntry,
+  BinKind,
+  BuildProgress,
+  SnapshotData,
+  SyncStatus,
+  WriteResult,
+  WorkbenchApi,
+};

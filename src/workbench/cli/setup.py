@@ -8,6 +8,7 @@ from pathlib import Path
 import typer
 
 from workbench.agents.install import run_install
+from workbench.cli.ai import ask_ai_settings
 from workbench.config import WorkbenchLocalConfig, save_local_config
 from workbench.gitops import clone_repo, ls_remote
 
@@ -81,6 +82,7 @@ def cmd_setup(
         user_emails=emails,
         privacy_review="auto" if llm_review else "off",
     )
+    ask_ai_settings(cfg)
     cfg_path = save_local_config(cfg, home_dir=target_home)
     typer.echo(f"Wrote configuration to {cfg_path}")
 

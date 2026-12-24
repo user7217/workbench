@@ -25,8 +25,29 @@ export interface SnapshotData {
    * (read it through `binOf`).
    */
   bin?: BinEntry[];
+  /** The build so far of each project, keyed by id. Older servers omit it. */
+  progress?: Record<string, BuildProgress>;
   commit: string | null;
   synced_at: string | null;
+}
+
+/** An item named in a project's build summary. */
+export interface ProgressItem {
+  id: string;
+  name: string;
+  status: string;
+}
+
+/** The build so far of a project, worked out by the server; lists are cut to a few entries. */
+export interface BuildProgress {
+  /** How many of the smallest items (the ones without parts) have each status. */
+  counts: { done: number; in_progress: number; not_started: number; parked: number };
+  total: number;
+  working_on: ProgressItem[];
+  blocked: (ProgressItem & { waits_for: ProgressItem[] })[];
+  ready: ProgressItem[];
+  /** Newest first; `at` is ISO 8601. */
+  recent: { at: string; text: string }[];
 }
 
 /** What can be moved to the bin: a project or a learning path. */

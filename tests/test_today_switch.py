@@ -91,7 +91,7 @@ def test_setup_wizard_no_longer_asks_about_today(
     monkeypatch.setattr(wizard, "ls_remote", lambda url: True)
     monkeypatch.setattr(wizard, "clone_repo", lambda *args, **kwargs: None)
     home = tmp_path / "home"
-    answers = ["git@example.com:me/data.git", "me", "me@example.invalid", "", "", "no"]
+    answers = ["git@example.com:me/data.git", "me", "me@example.invalid", "", "", "none", "no"]
     res = runner.invoke(cli_app, ["setup", "--home", str(home)], input="\n".join(answers) + "\n")
     assert res.exit_code == 0, res.output
     assert "Today" not in res.output

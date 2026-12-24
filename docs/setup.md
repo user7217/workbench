@@ -264,6 +264,7 @@ On the Mac or Linux machine where code is written:
    - **Git author email(s):** The commit email(s) (`git config user.email`) so local discovery only registers repositories the user authored.
    - **Local scan roots:** Directories where the code lives (e.g., `~/Documents, ~/code, ~/projects`).
    - **LLM privacy reviewer (default: no):** whether `workbench push` should also send changed text to Claude Haiku for a privacy check. The built-in secret, path and email scan runs either way. Change it later with `privacy_review` in `~/.workbench/config.toml`.
+   - **AI for background work:** `claude` (Claude Haiku through Claude Code), `command` (any program that reads a prompt on stdin and prints the answer) or `none`; whether it may record coding messages and fill new cards; and repos to keep away from it. Change any of it later with `workbench ai`.
 
    It then clones `workbench-data` to `~/.workbench/data`, previews the exact hook and skill files it will write to `~/.claude`, `~/.gemini`, and `~/Library/LaunchAgents/com.workbench.discover.plist`, and asks for confirmation (`yes`).
 3. **Run the first local discovery scan:**
@@ -271,13 +272,19 @@ On the Mac or Linux machine where code is written:
    workbench discover --local
    ```
    All Git repositories under the scan roots that match the configured Git email or GitHub username are registered in a single commit and appear on the dashboard with a **New** badge. The scheduled scan that `workbench setup` installs is a macOS `launchd` job; on Linux, run `workbench discover --local` manually or from `cron`.
-4. **(Optional) Enable Headless Background Agent Updates:**
-   To have per-message updates run in a background Haiku call (spending zero tokens in the interactive coding session), add to `~/.workbench/config.toml`:
+4. **(Optional) Fill the new cards from their repos:**
+   ```bash
+   workbench fill
+   ```
+   It lists the blank cards; the chosen ones get a description and items from their README, planning files, file names, commit messages and TODO comments, which are sent to the AI chosen above. A repo rarely says what is unfinished, so check the statuses afterwards; the card's inbox has a reminder. If new cards may be filled automatically (`fill_new_cards = true`), the daily scan does this for repos that appear later.
+5. **(Optional) Enable Headless Background Agent Updates:**
+   To have per-message updates run in a background Haiku call (spending zero tokens in the interactive coding session), answer yes to recording messages in `workbench ai`, or add to `~/.workbench/config.toml`:
    ```toml
    update_mode = "headless"
    updater_command = 'claude -p --model haiku --tools "" --strict-mcp-config --no-session-persistence'
    ```
-   - The updater runs only after a message that changed files or made a commit; pure chat triggers nothing. It sends the last message, the reply, the project's entry and `git diff --stat` to `updater_command`.
+   - The updater runs only after a message that changed files or made a commit; pure chat triggers nothing. It sends the last message, the reply, the project's items and `git diff --stat` to `updater_command`.
+   - A commit is linked to the item it built when its subject ends with the item's id, as in `fix(app): retry lost packets (radio-link)`; otherwise the background agent picks the item. The dashboard lists an item's commits and links them to GitHub when the project has one repo.
    - The coding session is never interrupted, and automatic reviews after commits stop: run `/workbench-review` manually at milestones.
    - Ideas the assistant offered but the user did not agree to land in the project's **Inbox** on the dashboard (Keep / Dismiss) instead of the tree.
    - Results go to `~/.workbench/logs/updater.log` and `workbench history --kind update`. To preview what it would record, run `workbench auto-update --transcript <session.jsonl> --dry-run` inside the project's repo.

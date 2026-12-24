@@ -9,6 +9,7 @@ import ReactMarkdown from "react-markdown";
 import {
   useWorkbench,
   getItemShortDescription,
+  getRepoUrl,
   pendingKeys,
   type LearningEntry,
   type Project,
@@ -80,6 +81,34 @@ function DependencyGrid({
     <div className="inspector-deps-grid">
       {column("Prerequisites", prerequisites, "inspector-dep-")}
       {column("Used By", usedBy, "inspector-dep-by-")}
+    </div>
+  );
+}
+
+/** The commits that built the item, newest first; links when the project has one GitHub repo. */
+function ItemCommits({ project, refs }: { project: Project; refs: string[] }) {
+  if (refs.length === 0) return null;
+  const repoUrl = getRepoUrl(project);
+  return (
+    <div className="inspector-section-box" data-testid="inspector-commits">
+      <span className="inspector-field-label">Commits</span>
+      <div className="detail-links">
+        {[...refs].reverse().map((sha) =>
+          repoUrl ? (
+            <a
+              key={sha}
+              href={`${repoUrl}/commit/${sha}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ext-link-pill"
+            >
+              {sha.slice(0, 7)} ↗
+            </a>
+          ) : (
+            <code key={sha}>{sha.slice(0, 7)}</code>
+          ),
+        )}
+      </div>
     </div>
   );
 }
@@ -235,6 +264,8 @@ export function ComponentInspector({ project: activeProject }: { project: Projec
           open: () => selectProject(activeProject.id, d.phase.id, d.comp.id),
         }))}
       />
+
+      <ItemCommits project={activeProject} refs={activeComponentEntry.comp.refs ?? []} />
     </div>
   );
 }

@@ -243,6 +243,10 @@ def test_setup_wizard_against_fakes(tmp_path: Path, monkeypatch: any) -> None:
                 "demo@example.invalid",
                 str(info["code_dir"]),
                 "",  # LLM privacy review: take the default (no)
+                "",  # AI: Claude
+                "y",  # record messages in the background
+                "y",  # fill new cards
+                "demouser/secret-app",
                 "yes",
             ]
         )
@@ -253,7 +257,10 @@ def test_setup_wizard_against_fakes(tmp_path: Path, monkeypatch: any) -> None:
     assert res.exit_code == 0, res.output
     assert "Setup complete." in res.output
     assert (setup_home / ".workbench" / "config.toml").exists()
-    assert load_local_config(home_dir=setup_home).privacy_review == "off"
+    cfg = load_local_config(home_dir=setup_home)
+    assert cfg.privacy_review == "off"
+    assert (cfg.update_mode, cfg.fill_new_cards) == ("headless", True)
+    assert cfg.ai_exclude == ["demouser/secret-app"]
     assert (setup_home / ".workbench" / "data" / "workbench.yaml").exists()
     assert (setup_home / ".claude" / "skills" / "workbench-update" / "SKILL.md").exists()
     assert (setup_home / ".claude" / "skills" / "workbench-review" / "SKILL.md").exists()

@@ -124,7 +124,7 @@ A **card** is a project or a learning path.
 | :--- | :--- |
 | `list_projects` | Every card: id, name, status, last change; child projects show their parent. Also what is in the bin |
 | `find_items` | Searches every card (or one) for the items a conversation is about: the best matches with their full notes, the items linked to them, and each card's version |
-| `show_card` | A card as an outline of its open items, with finished and deeper ones counted, or one item in full with its dependencies both ways |
+| `show_card` | A card as an outline of its open items, with finished and deeper ones counted and a project's build so far on top, or one item in full with its dependencies both ways |
 | `save_changes` | Up to 40 changes to one card in one commit: status, notes, summary and dependencies of existing items, and new items |
 | `suggest_item` | A suggestion in the project's inbox, for the owner to keep or dismiss |
 | `create_card` | A new, empty project or learning path |

@@ -19,6 +19,7 @@
 @import "./styles/child-projects.css";
 @import "./styles/status-menu.css";
 @import "./styles/related.css";
+@import "./styles/build-so-far.css";
 @import "./styles/editing.css";
 @import "./styles/today.css";
 @import "./styles/settings.css";

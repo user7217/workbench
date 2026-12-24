@@ -247,6 +247,9 @@ def install_launchd_job(home_dir: Path) -> Path:
     command = _launchd_command()
     logs_dir = home_dir / ".workbench" / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
+    # The scan can fill new cards with Claude, which may be installed in a folder of its own
+    programs = [command[0], *filter(None, [shutil.which("claude")])]
+    path_dirs = dict.fromkeys([*map(os.path.dirname, programs), *SYSTEM_PATH_DIRS])
 
     plist_path = launchd_plist_path(home_dir)
     plist_path.parent.mkdir(parents=True, exist_ok=True)
@@ -259,7 +262,7 @@ def install_launchd_job(home_dir: Path) -> Path:
         "StandardErrorPath": str(logs_dir / "discover.err.log"),
         "EnvironmentVariables": {
             "HOME": str(home_dir),
-            "PATH": os.pathsep.join([os.path.dirname(command[0]), *SYSTEM_PATH_DIRS]),
+            "PATH": os.pathsep.join(path_dirs),
         },
     }
     with plist_path.open("wb") as f:

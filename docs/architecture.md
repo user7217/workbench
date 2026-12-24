@@ -25,10 +25,12 @@ src/workbench/
 ├── cli/               # Typer CLI: one module per command area, merged into `app` by __init__.py
 │   ├── __init__.py    # Creates `app` (the `workbench` entry point); module order sets the --help order
 │   ├── _common.py     # Data repo clone, worktree helpers, the shared push pipeline (`_push_worktree`) and quick edits
-│   ├── projects.py    # show, begin, push, archive-empty, link, validate
+│   ├── projects.py    # show, summary, begin, push, archive-empty, link, validate
 │   ├── hierarchy.py   # new, attach, detach
 │   ├── items.py       # set, add, focus
-│   ├── discover.py    # discover
+│   ├── discover.py    # discover (also fills new cards)
+│   ├── fill.py        # fill, and the daily scan's part of it
+│   ├── ai.py          # ai: the AI settings, also asked by setup
 │   ├── history.py     # history, undo
 │   ├── agents.py      # hook-check, auto-update (the headless updater job)
 │   ├── server.py      # serve
@@ -38,7 +40,11 @@ src/workbench/
 ├── agents/            # Coding-agent integration
 │   ├── refresh.py     # Keeps installed skills, Gemini files and the launchd job in step with the version
 │   ├── hooks.py       # Working-tree fingerprint, Stop/AfterAgent hook decision, per-repo state (~/.workbench/state.json)
-│   ├── updater.py     # Headless per-message updater: transcript reading, prompt, applying the agent's JSON plan
+│   ├── updater.py     # Headless per-message updater: transcript reading, running the agent, applying its plan
+│   ├── choices.py     # What the updater's agent is asked: the items to pick from, the prompt, reading the reply
+│   ├── code_links.py  # Links new commits to the items they built (`refs`)
+│   ├── repo_facts.py  # What a repo says about itself: README, planning files, file names, commits, TODO comments
+│   ├── card_filler.py # Turns those facts into a card with the AI: prompt, reading the reply, adding what is missing
 │   ├── install.py     # Installer for ~/.claude skills/hooks, ~/.gemini rules/hooks, and the macOS launchd plist
 │   └── assets/        # Shipped in the wheel: claude/ skills, gemini/ rules and commands, chat/ import prompts
 ├── __main__.py        # `python -m workbench` (how the hook starts the background updater)
@@ -179,15 +185,25 @@ The background job (`cli.agents._run_auto_update`, one at a time under `~/.workb
 
 1. Reads the message the hook fired for (`updater.exchange_from_hook`): Gemini sends `prompt`/`prompt_response`; for Claude it reads the last user turn and its reply from the transcript, using the transcript size at hook time so a queued job never picks up a later message. Long texts are cut, keeping both ends.
 2. Finds the project (the repo's focus, else the project the repo is registered under) and stops with a log line if there is none.
-3. Runs `updater_command` with a prompt holding the rules, the full `project.yaml`, `git diff --stat`, new files, new commits and the exchange. The agent has no tools and answers with JSON: `set` and `add` operations plus suggestions.
-4. Applies them itself (`updater.apply_plan`): only `set` (status, notes, summary) and `add` (a new item under an existing one, or a top-level area when `under` is null or the project's own id) on existing ids, no renames or removals, texts clamped to the model limits, duplicates by name skipped. A reply that uses ids that do not exist is sent back once with the list of real ids (`updater.unknown_ids`); after that, an operation that does not fit is skipped and logged. Suggestions go to the project's `suggestions` inbox.
-5. Pushes one `update(<project>[/<item>]): <summary>` commit through the quick path (validation, deterministic privacy scan, semantic check) and appends a line to `~/.workbench/logs/updater.log`. A failure is counted in `~/.workbench/updater-health.json`, which the next success deletes.
+3. Runs `updater_command` with a prompt (`choices.build_prompt`) holding the rules, every item as one line (id, status, name), the open items and the best keyword matches in full, `git diff --stat`, new files, new commits and the exchange. Finished items stay one line, so the prompt grows with the open work and not with the project's history. The agent has no tools and answers with JSON: changes to items it picks from the list, new items, and suggestions.
+4. Applies them itself (`updater.apply_plan`): only `set` (status, notes, summary) and `add` (a new item under an existing one, or a top-level area when `under` is null or the project's own id) on existing ids, no renames or removals, texts clamped to the model limits, duplicates by name skipped, and an entry whose text the privacy scan would refuse skipped on its own instead of failing the whole update. A reply that uses ids that do not exist is sent back once with the list of real ids (`updater.unknown_ids`); after that, an operation that does not fit is skipped and logged. Suggestions go to the project's `suggestions` inbox.
+5. Links the commits made since the last message to the items they built, in the item's `refs` (`code_links.py`, at most 10 new commits per message and 20 per item, merges left out). A commit whose subject ends with an item's id in parentheses belongs to that item; for the others the agent picks an item or none. Phases and top-level topics have no `refs`, so their commits are not kept.
+6. Pushes one `update(<project>[/<item>]): <summary>` commit through the quick path (validation, deterministic privacy scan, semantic check) and appends a line to `~/.workbench/logs/updater.log`. A failure is counted in `~/.workbench/updater-health.json`, which the next success deletes.
+
+### Filling cards from repos (`agents/repo_facts.py`, `agents/card_filler.py`, `cli/fill.py`)
+
+`workbench fill`, and the daily scan when `fill_new_cards` is on, give a card its first items. For each card the facts are read with git from the repo in the scan folders, or from a temporary bare clone of its GitHub repo that downloads only the files that are read. Source code is not read, apart from TODO comments in a local repo, and lines with a secret, email address, private address or local path are dropped before anything is sent. `updater_command` answers with JSON, and Workbench adds only what the card does not have.
+
+- The work runs on the machine with the CLI, not on the server, because the AI and its login are there. The server's discovery only registers repos; the next daily scan fills them.
+- The scan takes active blank cards only, at most 5 per run. A card whose repo said too little is tried again after a week (`~/.workbench/fill-tried.json`), a failed one the next day.
+- A repo shows what exists, not what is planned. In a trial on ten repos most items came out as done, so each filled card gets an inbox reminder to check its statuses.
 
 ---
 
 ## 8. Dashboard Server (`server/`)
 
-- **Sync (`sync.py`):** on startup the server loads its cached `snapshot.json`, then every `WORKBENCH_POLL_SECONDS` fetches `origin/main` into its own clone, validates the fetched commit in a staging worktree and, only if it is valid, swaps in a new snapshot (projects, learning paths, topic Markdown, the Today's Work list from `today.yaml`, and each entry's last change time from `git log`). An invalid commit keeps the last good snapshot and is reported in `/api/status`. A sync never raises, and one lock serializes all git work on the clone.
+- **Sync (`sync.py`):** on startup the server loads its cached `snapshot.json`, then every `WORKBENCH_POLL_SECONDS` fetches `origin/main` into its own clone, validates the fetched commit in a staging worktree and, only if it is valid, swaps in a new snapshot (projects, learning paths, topic Markdown, the Today's Work list from `today.yaml`, each entry's last change time from `git log`, and the build so far of each project). An invalid commit keeps the last good snapshot and is reported in `/api/status`. A sync never raises, and one lock serializes all git work on the clone.
+- **Build so far (`workbench/progress.py`):** for each project, how many of the smallest items have each status, what is being worked on, what waits for an unfinished dependency, what can be started, and the latest content changes from the history of `workbench-data`. It is worked out from the data on every sync, never stored and without AI. The web UI, the connector's `show_card` and `workbench summary` show the same result.
 - **Writes (`writes/`):** each dashboard edit opens a worktree, applies the change with `edits.py`, runs the same validation and semantic checks as the CLI, commits an `edit(...)` message, rebases and pushes with retries, then resyncs and returns the new snapshot. `POST /api/today` replaces the list in `today.yaml` through the same transaction without the semantic check; it stores only the chosen roots, which the UI expands.
 - **Discovery:** with `WORKBENCH_GITHUB_OWNERS` set, the server runs GitHub discovery once a day.
 - **UI (`app.py`):** the built UI is served from `WORKBENCH_WEB_DIST` if set, else the copy inside the installed package (`workbench/web_dist`, added to the wheel by `packaging/hatch_build.py` when `web/dist` is built), else the checkout's `web/dist`. The server runs in the Docker image, with `workbench serve`, or inside the desktop app.
