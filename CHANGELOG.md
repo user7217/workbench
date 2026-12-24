@@ -6,6 +6,10 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+### Fixed
+
+- **claude.ai connector: building the image could fail with a `dns error`** on a server set up as in docs/web-connector.md, because the host firewall also cut off the build. `packaging/mcp/update.sh` now builds, starts and checks the connector; use it instead of `docker compose up -d --build`.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added
