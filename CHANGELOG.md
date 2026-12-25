@@ -6,6 +6,8 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-25
+
 ### Added
 
 - **Build so far:** a project's page has a bar with what is done and in progress, which opens to what is being worked on, blocked, ready to start and recently changed. `workbench summary` prints the same, and the claude.ai connector's `show_card` includes it. It is worked out from the data, without AI.
@@ -21,7 +23,6 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 ### Fixed
 
 - **One refused text no longer loses a whole headless update:** an entry with, for example, a local file path in it is skipped, and the rest is saved.
-
 - **claude.ai connector: building the image could fail with a `dns error`** on a server set up as in docs/web-connector.md, because the host firewall also cut off the build. `packaging/mcp/update.sh` now builds, starts and checks the connector; use it instead of `docker compose up -d --build`.
 
 ## [0.8.0] - 2026-12-24
@@ -176,7 +177,8 @@ The first release. Everything below is new.
 - **Security:** write endpoints require `X-Workbench: 1` and JSON; a server listening on localhost rejects other `Host` names, blocking DNS rebinding.
 - **Releases:** one version number for the Python package, web UI and desktop app (`scripts/version.py`), this changelog, and a release workflow that builds the `.dmg`, the wheel and sdist, and the Docker image for each `v*` tag.
 
-[Unreleased]: https://github.com/user7217/workbench/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/user7217/workbench/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/user7217/workbench/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/user7217/workbench/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/user7217/workbench/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/user7217/workbench/compare/v0.5.0...v0.6.0
