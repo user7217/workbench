@@ -60,6 +60,7 @@ def repo(tmp_path: Path) -> Path:
         "src/drive.py": "x = 1  # TODO: brake on slopes\n",
         "node_modules/a/index.js": "// TODO: not ours\n",
         "photo.png": "x",
+        "exports/jane.doe@corp.example.org.txt": "x",
     }
     for name, text in files.items():
         (path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -139,7 +140,7 @@ def test_unusable_entries_are_left_out_and_bad_replies_refused() -> None:
     assert card.description == "" and len(card.skipped) == 2
     assert [(a.name, [p["name"] for p in a.parts]) for a in card.areas] == [("Tools", ["Backup"])]
     assert card.areas[0].parts[0]["status"] == "in_progress"  # not a status Workbench knows
-    for bad in ("sorry", "{broken}", '{"areas": "x"}'):
+    for bad in ("sorry", "{broken}", '{"areas": "x"}', "[]", "null", '"text"', "[1, 2]", "{}"):
         with pytest.raises(updater.UpdaterError):
             card_filler.parse_reply(bad)
 

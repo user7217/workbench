@@ -3,6 +3,7 @@
  * is being worked on, blocked and ready, and to the latest changes. The server works it all out
  * (`workbench.progress`); clicking an item goes to it.
  */
+import type React from "react";
 import { useWorkbench, type BuildProgress, type Project } from "@workbench-core";
 import { StatusNodeGlyph } from "./status";
 

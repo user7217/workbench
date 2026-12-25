@@ -43,7 +43,7 @@ def _without_private(text: str) -> str:
 
 def _file(repo: Path, path: str, limit: int) -> str:
     text = run_git(["show", f"HEAD:{path}"], cwd=repo, check=False).stdout
-    return _without_private(text[:limit].strip())
+    return text[:limit].strip()
 
 
 def _todos(repo: Path) -> list[str]:
@@ -69,10 +69,11 @@ def collect(repo: Path, name: str, read_todos: bool) -> str | None:
         ["log", "--no-merges", "-n", str(MAX_COMMITS), "--format=%as %s"], cwd=repo, check=False
     ).stdout
     commits = [line[:LINE_CHARS] for line in log.splitlines()]
-    parts.append("Latest commits:\n" + _without_private("\n".join(commits)))
+    parts.append("Latest commits:\n" + "\n".join(commits))
     if read_todos and (todos := _todos(repo)):
-        parts.append("TODO comments:\n" + _without_private("\n".join(todos)))
-    return "\n\n".join(parts)
+        parts.append("TODO comments:\n" + "\n".join(todos))
+    # Filtered once, as a whole, so that no part (file names included) can be left out
+    return _without_private("\n\n".join(parts))
 
 
 def github_url(slug: str, data_repo_url: str) -> str:
