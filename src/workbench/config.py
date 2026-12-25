@@ -6,7 +6,7 @@ import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 # A tool-less Haiku run: the updater only answers with JSON, Workbench applies it
 DEFAULT_UPDATER_COMMAND = (
@@ -31,7 +31,13 @@ class WorkbenchLocalConfig:
     # How the per-message Workbench update runs: "session" (the hook asks the agent to run the
     # workbench-update skill), "headless" (a background agent does it, see updater.py) or "off"
     update_mode: Literal["session", "headless", "off"] = "session"
+    # The AI for background work (headless updates, filling cards); empty means none
     updater_command: str = DEFAULT_UPDATER_COMMAND
+    # Let the daily scan fill new blank cards from their repos with updater_command (opt-in: the
+    # README, file names and commit messages go to that AI)
+    fill_new_cards: bool = False
+    # Repos never sent to that AI, as "owner/name" or a project id
+    ai_exclude: list[str] = field(default_factory=list)
     # Days a deleted project or learning path stays in the bin; sets purge_at at delete time
     bin_retention_days: int = 30
 
@@ -54,9 +60,18 @@ class WorkbenchLocalConfig:
             f"github_api_base = {_fmt_str(self.github_api_base)}",
             f"update_mode = {_fmt_str(self.update_mode)}",
             f"updater_command = {_fmt_str(self.updater_command)}",
+            f"fill_new_cards = {'true' if self.fill_new_cards else 'false'}",
+            f"ai_exclude = {_fmt_list(self.ai_exclude)}",
             f"bin_retention_days = {self.bin_retention_days}",
         ]
         return "\n".join(lines) + "\n"
+
+
+def is_ai_excluded(cfg: WorkbenchLocalConfig, project_id: str, repos: list[Any]) -> bool:
+    """Whether a project (by its id or one of its GitHub repos) is kept away from the AI."""
+    excluded = {entry.lower() for entry in cfg.ai_exclude}
+    slugs = {str(repo.get("github") or "").lower() for repo in repos}
+    return bool(excluded & {project_id, *slugs})
 
 
 def get_workbench_dir(home_dir: Path | None = None, env: dict[str, str] | None = None) -> Path:
@@ -103,6 +118,8 @@ def load_local_config(
         github_api_base=str(data.get("github_api_base", "https://api.github.com")),
         update_mode=update_mode,
         updater_command=str(data.get("updater_command", DEFAULT_UPDATER_COMMAND)),
+        fill_new_cards=data.get("fill_new_cards") is True,
+        ai_exclude=list(data.get("ai_exclude", [])),
         bin_retention_days=retention,
     )
 

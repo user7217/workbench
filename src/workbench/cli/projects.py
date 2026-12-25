@@ -14,6 +14,8 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from workbench import commitmsg, edits
 from workbench.bin import remove_ignored_repos
 from workbench.cli._common import (
+    EntityKind,
+    _fail,
     _get_data_repo_dir,
     _load_all_projects,
     _push_worktree,
@@ -34,6 +36,7 @@ from workbench.identity import (
     resolve_local_repo_identity,
     slugify_name,
 )
+from workbench.progress import build_progress, format_progress, read_history
 from workbench.validate import validate_any_file, validate_data_repo
 from workbench.yamlio import (
     dump_yaml_roundtrip,
@@ -63,21 +66,10 @@ def cmd_show(
 
     With --id, print that project, or the learning path with that id when no project has it.
     """
-    data_dir = _get_data_repo_dir()
-    cfg = load_local_config()
-    try:
-        fetch_origin(data_dir, branch=cfg.branch)
-        run_git(["reset", "--hard", f"origin/{cfg.branch}"], cwd=data_dir, check=False)
-    except GitError:
-        pass
-
+    data_dir = _fresh_data_dir()
     if project_id:
-        found = entity_file(data_dir, project_id)
+        found = _entity_file_or_note(data_dir, project_id)
         if found is None:
-            typer.echo(
-                f"unregistered: no project or learning path '{project_id}' in Workbench.\n"
-                "Run 'workbench begin' inside the project repository to register and edit it."
-            )
             return
         kind, pfile = found
         if kind == "learning":
@@ -85,7 +77,61 @@ def cmd_show(
         else:
             _print_project(data_dir, pfile, item_id, brief)
         return
+    pfile = _this_repos_project_file(data_dir)
+    if pfile is not None:
+        _print_project(data_dir, pfile, item_id, brief)
 
+
+@app.command("summary")
+def cmd_summary(
+    project_id: str | None = typer.Option(
+        None, "--id", help="Project id (default: the project of this repo)"
+    ),
+) -> None:
+    """The build so far: what is done, in progress, blocked, ready to start and recently changed."""
+    data_dir = _fresh_data_dir()
+    if project_id:
+        found = _entity_file_or_note(data_dir, project_id)
+        if found is None:
+            return
+        kind, pfile = found
+        if kind == "learning":
+            _fail(f"'{project_id}' is a learning path; summary is for projects.")
+    else:
+        pfile = _this_repos_project_file(data_dir)
+        if pfile is None:
+            return
+    project = to_plain_python(load_yaml_roundtrip(pfile))
+    typer.echo(f"{project.get('name')} ({project.get('id')}) [{project.get('status')}]")
+    lines = format_progress(build_progress(project, read_history(data_dir)))
+    typer.echo("\n".join(lines) or "No items yet.")
+
+
+def _fresh_data_dir() -> Path:
+    """The local data clone, moved to the newest remote state when that can be fetched."""
+    data_dir = _get_data_repo_dir()
+    cfg = load_local_config()
+    try:
+        fetch_origin(data_dir, branch=cfg.branch)
+        run_git(["reset", "--hard", f"origin/{cfg.branch}"], cwd=data_dir, check=False)
+    except GitError:
+        pass
+    return data_dir
+
+
+def _entity_file_or_note(data_dir: Path, entity_id: str) -> tuple[EntityKind, Path] | None:
+    """The project or learning path with that id; says how to register one when there is none."""
+    found = entity_file(data_dir, entity_id)
+    if found is None:
+        typer.echo(
+            f"unregistered: no project or learning path '{entity_id}' in Workbench.\n"
+            "Run 'workbench begin' inside the project repository to register and edit it."
+        )
+    return found
+
+
+def _this_repos_project_file(data_dir: Path) -> Path | None:
+    """project.yaml of the repo in the current directory; says how to register it when unknown."""
     cwd = Path.cwd()
     if not is_git_repo(cwd):
         typer.echo("Error: current directory is not a git repository.", err=True)
@@ -97,7 +143,7 @@ def cmd_show(
             f"unregistered: repository '{repo_name}' has no commits yet.\n"
             "Create an initial commit first, then run 'workbench begin'."
         )
-        return
+        return None
 
     projects = _load_all_projects(data_dir)
     try:
@@ -111,10 +157,9 @@ def cmd_show(
             f"unregistered: repository '{repo_name}' (root {root_commit[:12]}) is not registered.\n"
             "To register it, run `workbench begin`, edit the generated project.yaml, and run `workbench push`."
         )
-        return
+        return None
 
-    pfile = data_dir / "projects" / matched.id / "project.yaml"
-    _print_project(data_dir, pfile, item_id, brief)
+    return data_dir / "projects" / matched.id / "project.yaml"
 
 
 def _print_project(data_dir: Path, pfile: Path, item_id: str | None, brief: bool) -> None:

@@ -197,7 +197,12 @@ def create_agent_app(state: ServerState) -> FastAPI:
     async def get_card(card_id: str) -> dict[str, Any]:
         snapshot = state.get_snapshot_dict()
         kind, card = reader.card(snapshot, card_id)
-        return {**reader.about(snapshot, kind, card_id), "card": card}
+        progress = (snapshot.get("progress") or {}).get(card_id) if kind == "project" else None
+        return {
+            **reader.about(snapshot, kind, card_id),
+            "card": card,
+            **({"progress": progress} if progress else {}),
+        }
 
     @app.post(f"{PREFIX}/find")
     async def post_find(request: Request) -> dict[str, Any]:

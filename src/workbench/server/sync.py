@@ -22,6 +22,7 @@ from workbench.gitops import (
     run_git,
 )
 from workbench.models import Today
+from workbench.progress import build_progress, read_history
 from workbench.validate import TODAY_FILE, validate_data_repo
 from workbench.yamlio import load_yaml_roundtrip, to_plain_python
 
@@ -64,6 +65,7 @@ class ServerState:
             "topic_markdowns": {},
             "today": empty_today(),
             "bin": [],
+            "progress": {},
             "commit": None,
             "synced_at": None,
         }
@@ -105,6 +107,7 @@ class ServerState:
                 # A snapshot written before Today's Work existed has no `today` key
                 data.setdefault("today", empty_today())
                 data.setdefault("bin", [])
+                data.setdefault("progress", {})
                 with self._lock:
                     self.snapshot = data
                     self.last_good_commit = data.get("commit")
@@ -181,6 +184,7 @@ class ServerState:
             # Step 4: Build in-memory snapshot
             projects_list = _read_all_projects(staging_wt)
             learning_list, topic_mds = _read_all_learning(staging_wt)
+            history = read_history(staging_wt, self.env)
 
             new_snapshot = {
                 "projects": projects_list,
@@ -190,6 +194,8 @@ class ServerState:
                 # Deleted projects and learning paths; never part of projects/learning above
                 "bin": _read_bin(staging_wt),
                 "updated_at": _last_changed(staging_wt, self.env),
+                # The build so far of every project (see workbench.progress)
+                "progress": {str(p.get("id")): build_progress(p, history) for p in projects_list},
                 "commit": fetched_commit,
                 "synced_at": now_iso,
             }

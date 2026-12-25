@@ -6,8 +6,23 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-25
+
+### Added
+
+- **Build so far:** a project's page has a bar with what is done and in progress, which opens to what is being worked on, blocked, ready to start and recently changed. `workbench summary` prints the same, and the claude.ai connector's `show_card` includes it. It is worked out from the data, without AI.
+- **Commits on items:** headless updates link each new commit to the item it built, by the item id at the end of its subject, as in `fix(app): retry lost packets (radio-link)`, or by asking the background agent. The dashboard links them to GitHub when the project has one repo. The data format does not change.
+- **`workbench fill` fills blank cards from their repos:** it reads the README, planning files, file names, commit messages and TODO comments, and an AI turns them into a description and items with statuses. Without arguments it lists the blank cards to choose from; `--dry-run` only shows the result. A card that has items keeps all of them and is asked about each new area.
+- **New cards can fill themselves:** with `fill_new_cards = true`, the daily scan on the Mac fills active blank cards, including ones the server registered. It is off by default.
+- **`workbench ai` chooses the AI for background work:** Claude, any other program, or none, what it may do, and which repos are kept away from it. `workbench setup` asks the same questions.
+
+### Changed
+
+- **Headless updates send about half as much to the background agent** on a large project: every item by id and name, but only the open items and the likely ones in full.
+
 ### Fixed
 
+- **One refused text no longer loses a whole headless update:** an entry with, for example, a local file path in it is skipped, and the rest is saved.
 - **claude.ai connector: building the image could fail with a `dns error`** on a server set up as in docs/web-connector.md, because the host firewall also cut off the build. `packaging/mcp/update.sh` now builds, starts and checks the connector; use it instead of `docker compose up -d --build`.
 
 ## [0.8.0] - 2026-12-24
@@ -162,7 +177,8 @@ The first release. Everything below is new.
 - **Security:** write endpoints require `X-Workbench: 1` and JSON; a server listening on localhost rejects other `Host` names, blocking DNS rebinding.
 - **Releases:** one version number for the Python package, web UI and desktop app (`scripts/version.py`), this changelog, and a release workflow that builds the `.dmg`, the wheel and sdist, and the Docker image for each `v*` tag.
 
-[Unreleased]: https://github.com/user7217/workbench/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/user7217/workbench/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/user7217/workbench/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/user7217/workbench/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/user7217/workbench/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/user7217/workbench/compare/v0.5.0...v0.6.0

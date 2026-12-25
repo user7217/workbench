@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from workbench.agents import updater
+from workbench.agents import choices, updater
+from workbench.agents.code_links import NewCommit
 from workbench.agents.hooks import evaluate_hook_input
 from workbench.cli import app
 from workbench.config import load_local_config, save_local_config
@@ -108,19 +109,6 @@ def test_cut_keeps_both_ends() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_parse_reply_tolerates_fences_and_rejects_garbage() -> None:
-    plan = updater.parse_reply(
-        '```json\n{"summary": "radio done", "ops": [{"op": "set"}], "suggestions": []}\n```'
-    )
-    assert plan.summary == "radio done" and len(plan.ops) == 1
-    with pytest.raises(updater.UpdaterError):
-        updater.parse_reply("no json here")
-    with pytest.raises(updater.UpdaterError):
-        updater.parse_reply('{"ops": "nope"}')
-    many = json.dumps({"ops": [{"op": "set"}] * 20})
-    assert len(updater.parse_reply(many).ops) == updater.MAX_OPS
-
-
 def _doc() -> object:
     return load_yaml_str_roundtrip(
         """\
@@ -138,6 +126,71 @@ phases:
         status: in_progress
 """
     )
+
+
+def _picks(*commits: NewCommit) -> choices.Choices:
+    return choices.choices_for(to_plain_python(_doc()), "demo", commits)
+
+
+def test_parse_reply_tolerates_fences_and_rejects_garbage() -> None:
+    text = '{"summary": "radio done", "changes": [{"item": "radio", "status": "done"}]}'
+    plan = choices.parse_reply(f"```json\n{text}\n```", _picks())
+    assert plan.summary == "radio done"
+    assert plan.ops == [{"op": "set", "item": "radio", "status": "done"}]
+    for bad in ("no json here", "[1]", '{"changes": "nope"}'):
+        with pytest.raises(updater.UpdaterError):
+            choices.parse_reply(bad, _picks())
+    many = json.dumps({"changes": [{"item": "radio", "notes": "x"}] * 20})
+    assert len(choices.parse_reply(many, _picks()).ops) == updater.MAX_OPS
+
+
+def test_reply_becomes_operations_on_the_picked_items() -> None:
+    commits = (NewCommit("a" * 12, "first"), NewCommit("b" * 12, "second"))
+    reply = {
+        "summary": "s",
+        "changes": [
+            {"item": "radio", "status": "", "notes": "Works."},
+            {"item": "build"},  # nothing to change
+        ],
+        "new": [
+            {"under": "radio", "name": "Retry logic", "needs": ["radio"]},
+            {"under": "Retry logic", "name": "Backoff"},  # an item added just above
+            {"under": 0, "name": "Docs"},
+        ],
+        "suggest": [{"under": 0, "name": "Solar", "summary": "No mains"}],
+        "commits": {"A": "radio", "B": "ghost", "C": "radio"},
+    }
+    plan = choices.parse_reply(json.dumps(reply), _picks(*commits))
+    assert plan.ops == [
+        {"op": "set", "item": "radio", "notes": "Works."},
+        {"op": "add", "under": "radio", "name": "Retry logic", "depends_on": ["radio"]},
+        {"op": "add", "under": "retry-logic", "name": "Backoff"},
+        {"op": "add", "under": None, "name": "Docs"},
+    ]
+    assert plan.suggestions == [{"under": None, "name": "Solar", "summary": "No mains"}]
+    assert plan.commits == {"a" * 12: "radio"}
+    assert updater.unknown_ids(_doc(), "demo", plan) == []
+
+
+def test_prompt_lists_every_item_and_gives_only_open_and_matching_ones_in_full() -> None:
+    finished = [
+        {"id": f"old-{i}", "name": f"Old {i}", "status": "done", "notes": f"Archive note {i}"}
+        for i in range(20)
+    ]
+    finished.append({"id": "gps", "name": "GPS", "status": "done", "notes": "Fix takes 40 s"})
+    doc = to_plain_python(_doc())
+    doc["phases"][0]["components"] += finished
+    doc["phases"][0]["components"][0]["notes"] = "Range not measured"
+    doc["suggestions"] = [{"id": "solar", "name": "Solar charging"}]
+    picks = choices.choices_for(doc, "demo", (NewCommit("a" * 12, "speed up the gps"),))
+    exchange = updater.Exchange(user="make the gps faster", reply="Done.")
+    prompt = choices.build_prompt(doc, picks, exchange, "gps.c | 2 +-", "demo/radio")
+    assert "  old-7 [done] Old 7\n" in prompt and "Archive note" not in prompt
+    assert "Fix takes 40 s" in prompt and "Range not measured" in prompt
+    assert "Already suggested: Solar charging" in prompt and "worked on last: radio" in prompt
+    assert "A: speed up the gps" in prompt
+    without = choices.build_prompt(doc, choices.choices_for(doc, "demo"), exchange, "", None)
+    assert "commits" not in without.split("Rules:")[0]
 
 
 def test_apply_plan_sets_adds_and_files_suggestions() -> None:
@@ -216,6 +269,22 @@ def test_apply_plan_skips_anything_but_set_and_add_on_existing_items() -> None:
         "demo/radio",
         "radio: notes updated",
     )
+
+
+def test_text_the_privacy_scan_refuses_costs_only_its_own_entry() -> None:
+    doc = _doc()
+    plan = updater.Plan(
+        summary="see ~/secret/notes.txt",
+        ops=[
+            {"op": "set", "item": "radio", "notes": "Log is in /Users/someone/log.txt"},
+            {"op": "add", "under": "build", "name": "Antenna"},
+        ],
+        suggestions=[{"name": "Clean up", "summary": "Empty ~/tmp/radio"}],
+    )
+    applied = updater.apply_plan(doc, "demo", plan, "2026-12-24")
+    assert applied.changes == ["add antenna under build"]
+    assert len(applied.skipped) == 2 and all("contains local_path" in s for s in applied.skipped)
+    assert updater.commit_scope_and_summary("demo", plan, applied)[1] == "add antenna under build"
 
 
 # ---------------------------------------------------------------------------
@@ -355,15 +424,14 @@ def test_auto_update_job_records_the_message_in_one_commit(
     home, repo, data = demo["home"], demo["ws_repo"], demo["data"]
     reply = {
         "summary": "radio range test passed",
-        "ops": [
+        "changes": [
             {
-                "op": "set",
                 "item": "radio-tx",
                 "status": "done",
                 "notes": "Range test passed; next: duty cycle",
             }
         ],
-        "suggestions": [
+        "suggest": [
             {"name": "Solar charging", "summary": "Run without mains", "under": "enclosure"}
         ],
     }
@@ -397,7 +465,7 @@ def test_auto_update_job_records_the_message_in_one_commit(
 
     prompt = (tmp_path / "prompt.txt").read_text(encoding="utf-8")
     assert "run the range test" in prompt and "Range test passed." in prompt
-    assert "id: radio-tx" in prompt  # the full entry
+    assert "radio-tx [" in prompt  # the items to pick from
     assert "radio.c" in prompt  # repo changes
 
     proj = _remote_project(data, WS)
@@ -425,7 +493,7 @@ def test_auto_update_dry_run_and_nothing_to_record(
         home,
         "headless",
         _fake_agent(
-            tmp_path, {"summary": "x", "ops": [{"op": "set", "item": "radio-tx", "status": "done"}]}
+            tmp_path, {"summary": "x", "changes": [{"item": "radio-tx", "status": "done"}]}
         ),
     )
     res = runner.invoke(app, ["auto-update", "--transcript", str(transcript), "--dry-run"])
@@ -433,7 +501,9 @@ def test_auto_update_dry_run_and_nothing_to_record(
     assert "--- prompt" in res.output and "would record: radio-tx: done" in res.output
 
     _set_mode(
-        home, "headless", _fake_agent(tmp_path, {"summary": "", "ops": [], "suggestions": []})
+        home,
+        "headless",
+        _fake_agent(tmp_path, {"summary": "", "changes": [], "new": [], "suggest": []}),
     )
     res = runner.invoke(app, ["auto-update", "--transcript", str(transcript)])
     assert res.exit_code == 0, res.output
@@ -498,7 +568,7 @@ def test_made_up_id_gets_one_retry_with_the_real_ids(
 
     monkeypatch.setattr(cli, "JOB_START_DELAY_SECONDS", 0)
     replies = [
-        {"summary": "radio done", "ops": [{"op": "set", "item": item, "status": "done"}]}
+        {"summary": "radio done", "changes": [{"item": item, "status": "done"}]}
         for item in (WS, "radio-tx")
     ]
     prompts: list[str] = []
@@ -558,7 +628,7 @@ def test_failing_updates_are_counted_reported_once_a_day_and_cleared_by_a_succes
     assert "2 updates failed" in message and "OAuth session expired" in message
     assert hook_message() is None  # already told today
 
-    empty = json.dumps({"summary": "", "ops": [], "suggestions": []})
+    empty = json.dumps({"summary": "", "changes": [], "new": [], "suggest": []})
     monkeypatch.setattr(updater, "run_agent", lambda _command, _prompt: empty)
     run()
     assert updater.read_health(path) is None and not path.exists()

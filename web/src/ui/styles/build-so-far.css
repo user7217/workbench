@@ -1,0 +1,111 @@
+/* The build so far of a project: one line with a bar, opening to its parts */
+.build-so-far {
+  margin-top: 10px;
+}
+
+.build-so-far summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.build-so-far summary::-webkit-details-marker {
+  display: none;
+}
+
+.build-so-far summary::before {
+  content: "›";
+  width: 8px;
+  color: var(--text-muted);
+  transition: transform 140ms var(--ease-out);
+}
+
+.build-so-far[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.build-bar {
+  display: flex;
+  flex: 1 1 120px;
+  max-width: 260px;
+  height: 5px;
+  overflow: hidden;
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.build-bar .done {
+  background: var(--status-done);
+}
+
+.build-bar .in-progress {
+  background: var(--status-in-progress);
+}
+
+.build-counts {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.build-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px 20px;
+  margin-top: 10px;
+}
+
+.build-sections h2 {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.build-sections ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.build-item,
+.build-recent {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  padding: 3px 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.build-item {
+  width: 100%;
+  font-family: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.build-item:hover {
+  color: var(--text-primary);
+}
+
+.build-item svg {
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 3px;
+}
+
+.build-waits,
+.build-recent time {
+  color: var(--text-muted);
+}
+
+.build-recent time {
+  flex-shrink: 0;
+  min-width: 46px;
+}

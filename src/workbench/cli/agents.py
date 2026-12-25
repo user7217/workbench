@@ -13,7 +13,7 @@ from typing import Any
 import typer
 
 from workbench import commitmsg, edits
-from workbench.agents import updater
+from workbench.agents import choices, code_links, updater
 from workbench.agents.hooks import (
     evaluate_hook_input,
     get_repo_focus,
@@ -28,14 +28,14 @@ from workbench.cli._common import (
     _open_project_worktree,
     _push_worktree,
 )
-from workbench.config import get_workbench_dir, load_local_config
+from workbench.config import get_workbench_dir, is_ai_excluded, load_local_config
 from workbench.gitops import get_repo_toplevel, remove_worktree, run_git
 from workbench.identity import (
     AmbiguousRepoIdentityError,
     find_project_for_repo,
     resolve_local_repo_identity,
 )
-from workbench.yamlio import dump_yaml_roundtrip, load_yaml_roundtrip
+from workbench.yamlio import dump_yaml_roundtrip, load_yaml_roundtrip, to_plain_python
 
 app = typer.Typer()
 
@@ -125,7 +125,7 @@ def cmd_auto_update(
 
     project_id = "-"
     try:
-        with _updater_lock():
+        with updater_lock():
             project_id, result = _run_auto_update(job_data, dry_run)
     except typer.Exit:
         result = "failed (see the error above)"
@@ -156,10 +156,10 @@ def _record_health(result: str) -> None:
         updater.record_success(updater.health_path())
 
 
-class _updater_lock:
+class updater_lock:
     """One headless update at a time, so back-to-back messages never race on the data clone."""
 
-    def __enter__(self) -> _updater_lock:
+    def __enter__(self) -> updater_lock:
         path = get_workbench_dir() / "updater.lock"
         path.parent.mkdir(parents=True, exist_ok=True)
         self._fh = path.open("w")
@@ -213,15 +213,15 @@ def _repo_changes(repo_top: Path, previous_commit: str | None) -> str:
     return "\n\n".join(parts)
 
 
-def _ask_agent(command: str, prompt: str, doc: Any, project_id: str) -> updater.Plan:
-    """The agent's plan; one that uses ids that do not exist gets a single second try."""
-    plan = updater.parse_reply(updater.run_agent(command, prompt))
-    unknown = updater.unknown_ids(doc, project_id, plan)
+def _ask_agent(command: str, prompt: str, doc: Any, picks: choices.Choices) -> updater.Plan:
+    """The agent's plan; one that picks items that do not exist gets a single second try."""
+    plan = choices.parse_reply(updater.run_agent(command, prompt), picks)
+    unknown = updater.unknown_ids(doc, picks.project_id, plan)
     if not unknown:
         return plan
-    retry = updater.build_retry_prompt(prompt, unknown, sorted(edits.collect_item_ids(doc)))
+    retry = choices.build_retry_prompt(prompt, unknown, picks)
     try:
-        return updater.parse_reply(updater.run_agent(command, retry))
+        return choices.parse_reply(updater.run_agent(command, retry), picks)
     except updater.UpdaterError:
         return plan  # its valid operations still apply
 
@@ -241,17 +241,23 @@ def _run_auto_update(job_data: dict, dry_run: bool) -> tuple[str, str]:
 
     data_dir, wt_dir, target = _open_project_worktree("auto", project_id)
     try:
-        prompt = updater.build_prompt(
-            project_id,
-            target.read_text(encoding="utf-8"),
-            exchange,
-            _repo_changes(repo_top, job_data.get("previous_commit")),
-            focus,
+        doc = load_yaml_roundtrip(target)
+        if is_ai_excluded(cfg, project_id, doc.get("repos") or []):
+            return project_id, "skipped: this repo is kept away from the AI"
+        previous_commit = job_data.get("previous_commit")
+        named, unnamed = code_links.split_named(
+            code_links.new_commits(repo_top, previous_commit, job_data.get("head") or "HEAD"),
+            edits.collect_item_ids(doc),
+        )
+        plain = to_plain_python(doc)
+        picks = choices.choices_for(plain, project_id, unnamed)
+        prompt = choices.build_prompt(
+            plain, picks, exchange, _repo_changes(repo_top, previous_commit), focus
         )
         if dry_run:
             typer.echo(f"--- prompt ({len(prompt)} chars) ---\n{prompt}")
-        doc = load_yaml_roundtrip(target)
-        plan = _ask_agent(cfg.updater_command, prompt, doc, project_id)
+        plan = _ask_agent(cfg.updater_command, prompt, doc, picks)
+        plan.commits |= named
         applied = updater.apply_plan(doc, project_id, plan, datetime.date.today().isoformat())
         skipped = f" (skipped: {'; '.join(applied.skipped)})" if applied.skipped else ""
         if dry_run:

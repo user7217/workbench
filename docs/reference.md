@@ -116,7 +116,7 @@ under: wrist-differential
 | `notes` | `NotesStr` | Max 1,000 chars |
 | `links[].label` | `LabelStr` | 1–40 chars |
 | `links[].url` | `HttpsUrl` | Must start with `https://`, max 500 chars |
-| `repos[].root_commit`, `refs[]` | `CommitSha` | `^[0-9a-f]{7,64}$` |
+| `repos[].root_commit`, `refs[]` | `CommitSha` | `^[0-9a-f]{7,64}$`. `refs` are the commits that built a component; the headless updater adds them ([architecture.md](architecture.md), section 7) |
 | `updated`, `suggestions[].added` | `DateStr` | `YYYY-MM-DD` |
 
 ### 1.5 Status Roll-up
@@ -209,6 +209,11 @@ updater_command = 'claude -p --model haiku --tools "" --strict-mcp-config --no-s
 privacy_review = "off"
 reviewer_command = 'claude -p --model haiku --tools "" --strict-mcp-config --no-session-persistence'
 
+# Let the daily scan fill new blank cards from their repos (off by default)
+fill_new_cards = false
+# Repos never sent to updater_command, as "owner/name" or a project id
+ai_exclude = []
+
 # Days a project or learning path deleted with `workbench delete` stays in the bin before it is
 # permanently deleted (section 8). Only sets purge_at at delete time.
 bin_retention_days = 30
@@ -253,7 +258,7 @@ Every `POST` endpoint requires `Content-Type: application/json` and the custom h
 
 | Method & Route | Request Body | Description |
 | :--- | :--- | :--- |
-| `GET /api/snapshot` | — | Return the current validated snapshot (`projects`, `learning`, `topic_markdowns`, `today` with the Today's Work list, `updated_at` with each project's and path's last change time from git, `commit`, `synced_at`). `today` is always present: `{"enabled": true\|false, "day": "YYYY-MM-DD"\|null, "entries": [{"kind", "id", "item"?, "added"}]}`, and `{"enabled": true, "day": null, "entries": []}` when the repository has no `today.yaml` ([section 7](#7-todays-work-list-todayyaml)). The entries are sent even when `enabled` is `false`. `bin` lists the bin's entries, newest first: `[{"kind": "project"\|"learning", "entry": "<id>--<stamp>", "id", "name", "deleted_at", "purge_at", "days_left", "detached": [...]}]` (`days_left` is worked out on every request, rounded up, never below 0; [section 8](#8-the-bin-bin)). The deleted projects and paths are never in `projects` or `learning`. |
+| `GET /api/snapshot` | — | Return the current validated snapshot (`projects`, `learning`, `topic_markdowns`, `today` with the Today's Work list, `updated_at` with each project's and path's last change time from git, `progress` with the build so far of each project by id, `commit`, `synced_at`). `today` is always present: `{"enabled": true\|false, "day": "YYYY-MM-DD"\|null, "entries": [{"kind", "id", "item"?, "added"}]}`, and `{"enabled": true, "day": null, "entries": []}` when the repository has no `today.yaml` ([section 7](#7-todays-work-list-todayyaml)). The entries are sent even when `enabled` is `false`. `bin` lists the bin's entries, newest first: `[{"kind": "project"\|"learning", "entry": "<id>--<stamp>", "id", "name", "deleted_at", "purge_at", "days_left", "detached": [...]}]` (`days_left` is worked out on every request, rounded up, never below 0; [section 8](#8-the-bin-bin)). The deleted projects and paths are never in `projects` or `learning`. |
 | `GET /api/status` | — | Return sync health (`last_good_commit`, `last_checked_at`, `last_error`) and `updater_error` (`failures`, `since`, `message`) while headless updates on the same machine are failing, else `null`. Always `null` in Docker. |
 | `POST /api/sync` | `{}` | Trigger an immediate `git fetch` + validation sync against `origin/main` (commits nothing). |
 | `POST /api/projects/{id}/status` | `{"status": "..."}` | Update a project's top-level status (`planned`, `active`, `paused`, `done`, `archived`). |
@@ -290,6 +295,7 @@ Every command runs on the laptop (where `~/.workbench/config.toml` and the `~/.w
 | `workbench setup` | `--home <dir>`. Interactive wizard: asks for the data repository, GitHub owners, author emails, scan roots and the optional LLM privacy review; writes `config.toml`, clones `workbench-data`, installs the agent skills, hooks and the macOS discovery job after the user types `yes`. |
 | `workbench install` | `--home <dir>` (required), `--claude`, `--gemini`, `--launchd`. Install or refresh the skills and hooks for each agent, and the macOS `launchd` job. Later versions refresh installed files on their own (`hook-check`); this command also replaces copies that were edited by hand. |
 | `workbench show` | `--id <project-or-path>`, `--item <item-id>`, `--brief`. Without `--id`, the project registered for the current repo. A learning path id works the same way. |
+| `workbench summary` | `--id <project>`. The build so far: counts by status, what is being worked on, blocked (and by what), ready to start, and recent changes. Without `--id`, the project registered for the current repo. |
 | `workbench focus` | `--set <project>[/<item>]`, `--clear`. Without options, print the current repo's focus. |
 | `workbench set <project-or-path> <item-id>` | `--status`, `--name`, `--summary`, `--notes`, `--depends-on <ids>`. Text options replace the field; an empty value clears it. On a learning path the item is a topic or subtopic at any depth; `--depends-on` applies to subtopics only, and `parked` is refused. |
 | `workbench add <project-or-path>` | `--name` (required), `--under <item-id>`, `--id`, `--status`, `--summary`, `--notes`, `--depends-on <ids>`. Without `--under`, adds a phase (or topic). On a learning path, adds a topic, or a subtopic under any topic or subtopic. |
@@ -310,6 +316,8 @@ Every command runs on the laptop (where `~/.workbench/config.toml` and the `~/.w
 | `workbench learning export <path-id>` | Print the path as a Markdown outline. |
 | `workbench history [<id>]` | `-n/--limit` (default 20), `--kind <kind>[,<kind>]` (any commit kind, e.g. `update`, `delete`, `restore`, `purge`), `--project <id>`. With an id, the id's bin entries count too. |
 | `workbench undo <commit>` | Revert one `workbench-data` commit and push the revert. |
+| `workbench fill [<id>...]` | `--dry-run`, `--archived`, `-y/--yes`. Without ids, lists the blank cards to choose from. A blank card gets a description, topics and components, and an inbox reminder to check the statuses. A card with items keeps them: it gets a description if it has none, and each new area is offered first (`--yes` adds all). One commit per card. |
+| `workbench ai` | Asks which AI does the background work (`updater_command`), whether it records messages (`update_mode`) and fills new cards (`fill_new_cards`), and which repos it never sees (`ai_exclude`). `workbench setup` asks the same. |
 | `workbench hook-check` | `--mark-seen`. Read by the agent hooks from stdin; `--mark-seen` records the current changes as needing no update. Also refreshes outdated installed skills and reports failing headless updates. |
 | `workbench auto-update` | `--job <file>` (written by the hook) or `--transcript <file.jsonl>`, plus `--dry-run`. Run by hand inside the project repo. |
 | `workbench serve` | `--host` (default `127.0.0.1`), `--port` (default `8420`). Run the dashboard server without Docker. On `127.0.0.1` or `localhost` it answers only to those host names (`WORKBENCH_ALLOWED_HOSTS`). The macOS desktop app runs this command from login ([desktop.md](desktop.md)). |

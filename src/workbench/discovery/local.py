@@ -85,14 +85,14 @@ def is_repo_owned_by_user(
     return False
 
 
-def scan_local_candidates(
+def scan_local_repos(
     config: WorkbenchLocalConfig,
     home_dir: Path | None = None,
     env: dict[str, str] | None = None,
     max_depth: int = 4,
-) -> list[DiscoveredRepoCandidate]:
-    """Scan configured local roots and return owned repo candidates with at least 1 commit."""
-    candidates: list[DiscoveredRepoCandidate] = []
+) -> list[tuple[Path, DiscoveredRepoCandidate]]:
+    """The owned repos with at least one commit under the configured scan roots, with their folder."""
+    repos: list[tuple[Path, DiscoveredRepoCandidate]] = []
     seen_roots: set[str] = set()
 
     for root_str in config.scan_roots:
@@ -113,15 +113,11 @@ def scan_local_candidates(
             ):
                 continue
             seen_roots.add(root_commit)
-            candidates.append(
-                DiscoveredRepoCandidate(
-                    name=repo_name,
-                    root_commit=root_commit,
-                    github=github_slug,
-                    description="",
-                )
+            candidate = DiscoveredRepoCandidate(
+                name=repo_name, root_commit=root_commit, github=github_slug
             )
-    return candidates
+            repos.append((repo_dir, candidate))
+    return repos
 
 
 def run_local_discovery(
@@ -132,7 +128,7 @@ def run_local_discovery(
     env: dict[str, str] | None = None,
 ) -> list[str]:
     """Scan local folders and register any newly discovered owned repositories."""
-    candidates = scan_local_candidates(config, home_dir=home_dir, env=env)
+    candidates = [repo for _, repo in scan_local_repos(config, home_dir=home_dir, env=env)]
     return register_discovered_repos(
         data_repo_dir=data_repo_dir,
         candidates=candidates,

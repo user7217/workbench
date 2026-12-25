@@ -327,10 +327,21 @@ def test_ui_end_to_end_playwright(page: Page, demo_live_server: LiveServerHandle
     # Click dependency link `I2C sensor driver` in Panel B and verify synchronized navigation across all panels
     page.get_by_test_id("inspector-dep-i2c-driver").click()
     expect(page.get_by_test_id("inspector-title")).to_have_text("I2C sensor driver")
+    # Its commit links to the project's GitHub repo
+    commit = page.get_by_test_id("inspector-commits").get_by_role("link")
+    expect(commit).to_have_attribute(
+        "href", re.compile(r"^https://github\.com/demouser/weather-station/commit/[0-9a-f]{12}$")
+    )
     expect(page.get_by_test_id("nav-tree-comp-i2c-driver")).to_have_class(re.compile(r"active"))
     expect(page.get_by_test_id("visual-context-subtopic-i2c-driver")).to_have_class(
         re.compile(r"selected")
     )
+
+    # The build so far opens to what is open, and clicking an item goes to it
+    expect(page.get_by_test_id("build-counts")).to_contain_text("6 of 11 done")
+    page.get_by_test_id("build-so-far").locator("summary").click()
+    page.get_by_test_id("build-item-radiation-shield").click()
+    expect(page.get_by_test_id("inspector-title")).to_have_text("Radiation shield")
 
     # Press Esc to close component inspector card
     page.keyboard.press("Escape")

@@ -539,10 +539,21 @@ export interface DetailItem {
   url?: string;
 }
 
-/** Detail rows of a component, derived from its metadata without duplicating data. */
+/** The project's page on GitHub, when it has exactly one repo: a commit id does not name its repo. */
+export function getRepoUrl(project: Project): string | undefined {
+  const repos = project.repos ?? [];
+  const github = repos.length === 1 ? repos[0].github : undefined;
+  return github ? `https://github.com/${github}` : undefined;
+}
+
+/**
+ * Detail rows of a component, derived from its metadata without duplicating data. Its commits link
+ * to `repoUrl` when given.
+ */
 export function getComponentDetailItems(
   comp: Component,
   allComps: Map<string, ComponentEntry>,
+  repoUrl?: string,
 ): DetailItem[] {
   const items: DetailItem[] = [];
   const own = comp.status || "not_started";
@@ -587,9 +598,10 @@ export function getComponentDetailItems(
   for (const ref of comp.refs || []) {
     items.push({
       id: `${comp.id}-ref-${ref}`,
-      kindLabel: "Verified Commit",
-      text: ref,
+      kindLabel: "Commit",
+      text: ref.slice(0, 7),
       status: "done",
+      url: repoUrl && `${repoUrl}/commit/${ref}`,
     });
   }
   if (items.length === 0) {
