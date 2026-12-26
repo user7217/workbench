@@ -6,6 +6,12 @@ import os
 import subprocess
 from pathlib import Path
 
+# Without a limit, a connection that dies silently (the laptop goes to sleep during a push) leaves
+# git waiting forever, and with it every update that waits for the same lock. Time asleep does not
+# count. No command on Workbench's own small repo comes near this.
+TIMEOUT_SECONDS = 180.0
+TIMED_OUT = 124  # the exit code of a command that was stopped, as in timeout(1)
+
 
 class GitError(RuntimeError):
     """Raised when a git command fails."""
@@ -49,17 +55,23 @@ def run_git(
     env: dict[str, str] | None = None,
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a git command with the given arguments and environment."""
-    run_env = _prepare_env(env)
-    cmd = ["git"] + args
-    proc = subprocess.run(
-        cmd,
-        cwd=str(cwd) if cwd else None,
-        env=run_env,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+    """Run a git command with the given arguments and environment.
+
+    One that takes longer than TIMEOUT_SECONDS is stopped and counts as failed (code TIMED_OUT).
+    """
+    try:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=str(cwd) if cwd else None,
+            env=_prepare_env(env),
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        message = f"stopped after {TIMEOUT_SECONDS:.0f} seconds without finishing"
+        proc = subprocess.CompletedProcess(exc.cmd, TIMED_OUT, stdout="", stderr=message)
     if check and proc.returncode != 0:
         raise GitError(
             f"git {' '.join(args)} failed (code {proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}"
