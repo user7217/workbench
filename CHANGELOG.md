@@ -6,6 +6,12 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-26
+
+### Fixed
+
+- **Background updates could stop until a restart:** when the connection died during a push, for example because the laptop went to sleep, that update waited forever and all later ones waited behind it, without a message. Git commands are now stopped after 3 minutes, and a push is tried again.
+
 ## [0.9.0] - 2026-12-25
 
 ### Added
@@ -177,7 +183,8 @@ The first release. Everything below is new.
 - **Security:** write endpoints require `X-Workbench: 1` and JSON; a server listening on localhost rejects other `Host` names, blocking DNS rebinding.
 - **Releases:** one version number for the Python package, web UI and desktop app (`scripts/version.py`), this changelog, and a release workflow that builds the `.dmg`, the wheel and sdist, and the Docker image for each `v*` tag.
 
-[Unreleased]: https://github.com/user7217/workbench/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/user7217/workbench/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/user7217/workbench/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/user7217/workbench/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/user7217/workbench/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/user7217/workbench/compare/v0.6.0...v0.7.0
