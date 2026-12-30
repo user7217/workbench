@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds and starts the claude.ai connector, for the first install and for every update.
-# Run as the connector's own user (docs/web-connector.md, section 2.5), after the dashboard has
+# Run as the connector's own user (docs/web-connector.md, "Build and run"), after the dashboard has
 # been updated: the two must run the same version.
 #
 # The image is built with `docker build --network host` instead of `docker compose build`. The

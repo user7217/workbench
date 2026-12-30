@@ -13,14 +13,14 @@ Workbench is pre-1.0. Security fixes go into the next release only; older versio
 Workbench separates executable application code from project metadata:
 
 - **`workbench` (Application Repository):** Contains the Python CLI, FastAPI server, and React frontend. Automated agents and discovery jobs never push to this repository.
-- **`workbench-data` (Private Metadata Repository):** Contains only declarative data files (`workbench.yaml`, `today.yaml`, `projects/<id>/project.yaml`, `learning/<id>/path.yaml`, and `learning/<id>/topics/<id>.md`).
-- **Path Whitelist Enforcement:** Every write path (`workbench push` and the other CLI commands, dashboard edits, the headless updater) and the server's staging-worktree validator, which checks every fetched commit before serving it, ([`src/workbench/validate.py`](src/workbench/validate.py)) reject any commit that touches a path outside those five patterns. Executable scripts, dotfiles, and Git hooks inside `workbench-data` are never executed.
+- **`workbench-data` (Private Metadata Repository):** Contains only declarative data files: `workbench.yaml`, `today.yaml`, `projects/<id>/project.yaml`, `learning/<id>/path.yaml`, `learning/<id>/topics/<id>.md`, and deleted cards under `bin/` ([Data format](docs/data-format.md)).
+- **Path Whitelist Enforcement:** Every write path (`workbench push` and the other CLI commands, dashboard edits, the headless updater, the claude.ai connector) and the server's staging-worktree validator, which checks every fetched commit before serving it, ([`src/workbench/validate.py`](src/workbench/validate.py)) reject any commit that touches a path outside those patterns. Executable scripts, dotfiles, and Git hooks inside `workbench-data` are never executed.
 
 ---
 
 ## 2. Deterministic Privacy & Secret Firewall
 
-Before any CLI command (`workbench push`, `workbench set`, `workbench add`, `workbench discover`), web UI edit or headless update commits to `workbench-data`, [`src/workbench/privacy.py`](src/workbench/privacy.py) scans every string field and topic note against the rules below. The server runs the same scan on every commit it fetches, so a commit pushed around the CLI is not served either.
+Before any CLI command (`workbench push`, `workbench set`, `workbench add`, `workbench discover`), web UI edit, headless update or claude.ai connector write commits to `workbench-data`, [`src/workbench/privacy.py`](src/workbench/privacy.py) scans every string field and topic note against the rules below. The server runs the same scan on every commit it fetches, so a commit pushed around the CLI is not served either.
 
 1. **Deterministic Regex & `detect-secrets` Rules:**
    - Cloud & API credentials: AWS access keys (`AKIA...`), GitHub tokens (`ghp_...`, `github_pat_...`), OpenAI/Anthropic keys (`sk-...`), Slack tokens (`xox...`), JWTs, and PEM private keys.
@@ -35,11 +35,27 @@ Before any CLI command (`workbench push`, `workbench set`, `workbench add`, `wor
 
 ---
 
-## 3. Headless Updater Data Flow
+## 3. What Is Sent to an AI
 
-With `update_mode = "headless"`, after each agent message that changed files or made a commit the hook starts a background job that sends `updater_command` (by default the same tool-less Claude Haiku run) the last user message, the assistant's reply, the previous reply, the project's `project.yaml`, `git diff --stat`, new file names and new commit subjects. That is the same conversation already shared with the coding agent's provider, but it does leave the machine once more.
+Nothing leaves the machine for an AI unless one of the features below is turned on or run. Repositories listed in `ai_exclude` in `~/.workbench/config.toml` are kept away from the first two.
 
-With the default command the agent gets no tools and can only answer with JSON; a custom `updater_command` is run as given. Workbench applies only `set` operations on existing items, `add` operations under existing items and suggestions for the project's inbox (kept or dismissed by hand in the dashboard). It never renames or removes anything, clamps text lengths, and pushes the result through validation and the deterministic privacy scan, so every change is one ordinary commit that `workbench undo` can revert. Use `update_mode = "session"` (the default) or `"off"` to keep this from running.
+### Headless updates
+
+With `update_mode = "headless"`, after each agent message that changed files or made a commit the hook starts a background job that sends `updater_command` (by default the same tool-less Claude Haiku run) the last user message, the assistant's reply, the previous reply, the project's items (every one as id, status and name; the open ones and the best matches with summary and notes), its open suggestions, `git diff --stat`, new file names and new commit subjects. That is the same conversation already shared with the coding agent's provider, but it does leave the machine once more.
+
+With the default command the agent gets no tools and can only answer with JSON; a custom `updater_command` is run as given. Workbench applies only `set` operations on existing items, `add` operations (under an existing item, or as a new top-level area), links from commits to items, and suggestions for the project's inbox (kept or dismissed by hand in the dashboard). It never renames or removes anything, clamps text lengths, and pushes the result through validation and the deterministic privacy scan, so every change is one ordinary commit that `workbench undo` can revert. Use `update_mode = "session"` (the default) or `"off"` to keep this from running.
+
+### Filling cards
+
+`workbench fill`, and the daily scan when `fill_new_cards = true` (off by default), send `updater_command` a repository's README, up to two planning files, file names, commit subjects and, for a local repository, lines with TODO comments. Other source code is not read. Lines in which the privacy scan finds a secret, email address, private address or local path are dropped before sending.
+
+### Privacy review
+
+Off by default; see [section 2](#2-deterministic-privacy--secret-firewall).
+
+### The claude.ai connector
+
+When it is set up, a chat on claude.ai can read every project and learning path and change their items, for the one GitHub account it is configured for. It cannot delete anything permanently. Text in a web page or file opened in a chat can try to misuse its tools, so set the delete tools to ask for approval. [How it is secured](docs/web-connector.md#how-it-is-secured) lists its layers of protection.
 
 ---
 
