@@ -80,9 +80,9 @@ re-renders on every store change. Outside React, `createWorkbench(options)` retu
 
 | Field | Type | Meaning |
 |---|---|---|
-| `snapshot` | `{projects, learning, topic_markdowns, today, commit, synced_at}` | Everything the server knows. `today` is `{enabled, day, entries}` (older servers omit it). |
-| `syncStatus` | `{last_good_commit, last_checked_at, last_error}` | Last sync of the data repo; `last_error` = a bad commit that was skipped. |
-| `route` | `{page: "home" \| "today" \| "building" \| "learning"}` or `{page: "project" \| "learning-path", id}` | Current page. |
+| `snapshot` | `{projects, learning, topic_markdowns, updated_at?, today?, bin?, progress?, commit, synced_at}` | Everything the server knows. The optional fields are missing on older servers. |
+| `syncStatus` | `{last_good_commit, last_checked_at, last_error, updater_error?}` | Last sync of the data repo; `last_error` = a bad commit that was skipped; `updater_error` = background updates on this machine are failing. |
+| `route` | `{page: "home" \| "today" \| "building" \| "learning" \| "bin"}` or `{page: "project" \| "learning-path", id}` | Current page. |
 | `selection` | `{phaseId, componentId, topicId, subtopicId}` | What is selected on the project / learning page. |
 | `expanded` | `Record<ExpandKind, Record<id, boolean>>` | Open/closed sets: `projects`, `phases`, `nestedComponents`, `childProjects`, `learningPaths`, `topics`. |
 | `filterText`, `showArchived` | `string`, `boolean` | Search box text; whether archived projects are shown. |
@@ -97,11 +97,12 @@ re-renders on every store change. Outside React, `createWorkbench(options)` retu
 | `filteredProjects`, `filteredLearning` | Matches of the search (name or description), sorted by name. |
 | `listedProjects` | Projects a list should show (applies the child-project rule; includes archived — filter with `showArchived`). |
 | `recentProjects`, `recentLearning` | `listedProjects` and `filteredLearning` ordered most recently changed first (the snapshot's `updated_at` git times, else the `updated` date, then name). The default Home uses these. |
-| `sidebarProjects`, `sidebarLearning` | Non-archived shortcuts, ignoring the search. |
+| `sidebarProjects`, `sidebarLearning` | Non-archived shortcuts, most recently changed first, ignoring the search. |
 | `activeProject`, `activePhase`, `activeComponent` | The open project, its selected phase (default: first) and component (`{comp, phase, ancestors}`). |
 | `activeParent` | Where the open project sits in its parent: `{parentId, parentName, phase, components}`. |
 | `activeLearningPath`, `activeTopic`, `activeLearningItem`, `activeMarkdown` | Same for learning paths; `activeMarkdown` = notes of the selected topic/subtopic. |
 | `projectsById`, `parentOf`, `childIndex` | Indexes over the snapshot. |
+| `bin`, `binRetentionDays` | Deleted projects and learning paths, newest first, and how many days one is kept. |
 
 ### Helpers
 
@@ -113,6 +114,8 @@ re-renders on every store change. Outside React, `createWorkbench(options)` retu
 | `componentIndex(project)` | `Map<id, {comp, phase, ancestors}>` of every component at any depth. |
 | `dependenciesOf(project, comp)`, `dependentsOf(project, compId)` | "Prerequisites" and "used by". |
 | `componentDetails(project, comp)`, `subtopicDetails(pathId, sub)` | Level-3 rows (items, notes, deps, links). |
+| `buildProgress(projectId)` | The build so far: `{counts, total, working_on, blocked, ready, recent}`, or `undefined` on older servers. |
+| `learningIndex(lp)`, `learningDependenciesOf(lp, sub)`, `learningDependentsOf(lp, subId)` | The same as for components, for the subtopics of a learning path. |
 | `topicMarkdown(pathId, itemId)` | Markdown notes of a topic/subtopic. |
 | `relatedLearning(project)`, `relatedProjects(lp)` | Cross references. |
 | `projectTree(project)`, `learningTree(lp)` | Trees for maps/diagrams (include child projects). |
@@ -162,18 +165,27 @@ Only changed fields are sent. `""` (or `items: []`) removes an optional field, s
 **missing** from the snapshot: read a missing field as `""`. A name can't be empty (rejected before
 any request).
 
-Writes — **structure** (projects only; *not* optimistic — they wait for the server's snapshot):
+Writes — **structure** (*not* optimistic — they wait for the server's snapshot):
 
 | Action | Notes |
 |---|---|
 | `addItem(projectId, {parentId, name, id?, status?, summary?, position?})` → `Promise<string \| null>` | `parentId: null` adds a phase (a topic when the project has `uses_phases: false`); a phase id adds a component; a component id adds a nested component. Resolves to the new id (the server makes it unique) so the caller can select it. |
 | `moveItem(projectId, itemId, {parentId?, position})` → `Promise<boolean>` | Omit `parentId` to reorder in place. Components can move under any phase/component except themselves and their descendants; phases only reorder. |
+| `addLearningItem(pathId, {parentId, name, id?, status?, summary?, position?})` → `Promise<string \| null>` | `parentId: null` adds a topic; a topic or subtopic id adds a subtopic. Pending key `learningStructure(pathId)`. |
 | `moveLearningItem(pathId, itemId, position)` → `Promise<boolean>` | Reorder a learning topic among the path's topics (its study order), or a subtopic within its topic. Not optimistic; pending key `learningStructure(pathId)`. |
 | `deleteItem(projectId, itemId)` → `Promise<boolean>` | Permanent; removes everything nested. Refused (422) while a `depends_on` or a child project points into it — `lastError.detail` names them. Clears a selection that pointed into it. |
 | `setParent(projectId, {parent, under} \| null)` → `Promise<boolean>` | Attach under a parent project's phase/component, or detach with `null`. |
 
-Writes — **suggestions inbox** (optimistic: the row leaves the inbox at once and comes back if the
-server refuses):
+Writes — **the bin** (*not* optimistic; a page showing a deleted card goes Home):
+
+| Action | Notes |
+|---|---|
+| `deleteProject(projectId)`, `deleteLearningPath(pathId)` → `Promise<BinMove \| null>` | Move a card to the bin. The result has the `entry` to restore and the `detached` child projects. |
+| `restoreFromBin(kind, entry)` → `Promise<BinRestore \| null>` | Bring an entry back. Refused (409) while an active card has the same id. |
+| `purgeFromBin(kind, entry)` → `Promise<boolean>` | Delete an entry permanently now. |
+
+Writes — **suggestions inbox and Today's Work** (optimistic: the change shows at once and is taken
+back if the server refuses):
 
 | Action | Notes |
 |---|---|
@@ -188,7 +200,9 @@ server refuses):
 `pendingKeys.project(id)`, `.projectItem(id, itemId)`, `.learning(id)`, `.learningItem(id, itemId)`
 (status writes); `.projectFields(id)`, `.itemFields(id, itemId)`, `.learningFields(id)`,
 `.learningItemFields(id, itemId)` (text edits); `.structure(projectId)` (any structure edit of that
-project — one at a time); `.suggestion(projectId, suggestionId)` (Keep / Dismiss); `.today` (a save of Today's Work). A second write with a key that is already pending is ignored, except Today's Work, where the newest list is sent after the running save.
+project — one at a time); `.learningStructure(pathId)` (the same for a learning path);
+`.suggestion(projectId, suggestionId)` (Keep / Dismiss); `.binDelete(kind, id)` and
+`.binEntry(kind, entry)` (the bin); `.today` (a save of Today's Work) and `.todayEnabled` (its switch). A second write with a key that is already pending is ignored, except Today's Work, where the newest list is sent after the running save.
 
 ### The `optimisticWrite` pattern
 
@@ -241,37 +255,12 @@ CSS variables in `src/ui/styles/tokens.css` (`--bg-*`, `--text-*`, `--border*`, 
   [`../schema/learning.schema.json`](../schema/learning.schema.json) and
   [`../schema/today.schema.json`](../schema/today.schema.json) (TypeScript types in
   `src/types/` are generated from them with `npm run generate-types`).
-- Server endpoints. Writes are `POST` with headers `X-Workbench: 1` and
-  `Content-Type: application/json`. Success: `{"ok": true, "snapshot": …, "status": …}` (plus
-  `"item_id"` for add). Errors: `{"detail": "…"}` with 400 bad input, 403 missing header, 404 unknown
-  id, 409 rebase conflict, 415 content type, 422 validation/semantic, 500 push failure.
+- Server endpoints: every route, its body and its errors are in [HTTP API](../docs/http-api.md#dashboard-api).
 
-| Method | Path | Body |
-|---|---|---|
-| GET | `/api/snapshot` | — |
-| GET | `/api/status` | — |
-| POST | `/api/sync` | `{}` |
-| POST | `/api/projects/{id}/status` | `{"status"}` |
-| POST | `/api/projects/{id}/items/{item}/status` | `{"status"}` |
-| POST | `/api/learning/{id}/status` | `{"status"}` |
-| POST | `/api/learning/{id}/items/{item}/status` | `{"status"}` |
-| POST | `/api/projects/{id}/fields` | `{"name"?, "description"?}` |
-| POST | `/api/projects/{id}/items/{item}/fields` | `{"name"?, "summary"?, "notes"?, "description"?, "items"?}` |
-| POST | `/api/learning/{id}/fields` | `{"name"?, "description"?}` |
-| POST | `/api/learning/{id}/items/{item}/fields` | `{"name"?, "summary"?, "notes"?, "description"?}` |
-| POST | `/api/projects/{id}/items` | `{"parent_id", "name", "id"?, "status"?, "summary"?, "position"?}` |
-| POST | `/api/projects/{id}/items/{item}/move` | `{"parent_id"?, "position"}` |
-| POST | `/api/projects/{id}/items/{item}/delete` | `{"confirm": true}` |
-| POST | `/api/projects/{id}/parent` | `{"parent", "under"}` (both null = detach) |
-| POST | `/api/today` | `{"day": "YYYY-MM-DD", "entries": [{"kind", "id", "item"?}]}` (replaces the list) |
-| POST | `/api/projects/{id}/suggestions/{suggestion}/keep` | `{}` (returns `"item_id"`) |
-| POST | `/api/projects/{id}/suggestions/{suggestion}/dismiss` | `{}` |
+A project's `suggestions` list (`Suggestion` in the types: `id`, `name`, `summary?`, `under?`,
+`added`) is its inbox.
 
-The snapshot also carries `updated_at: {projects: {id: time}, learning: {id: time}}`, each entry's
-last change time from git (older servers leave it out). A project's `suggestions` list (`Suggestion`
-in the types: `id`, `name`, `summary?`, `under?`, `added`) is its inbox.
-
-A look never needs these directly — the actions above call them — but a non-React frontend can.
+A look never needs the endpoints directly — the actions above call them — but a non-React frontend can.
 
 ## 6. The default look, editing included
 

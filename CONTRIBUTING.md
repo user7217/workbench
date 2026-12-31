@@ -105,7 +105,7 @@ uv run python -c "from pathlib import Path; from workbench.models import write_j
 (cd web && npm run generate-types)
 ```
 
-> **Note:** the test suite (`tests/`) checks that `schema/project.schema.json`, `schema/learning.schema.json`, and `web/src/types/*.d.ts` match `models.py` byte-for-byte, so commit the regenerated files together with the model change.
+> **Note:** the test suite (`tests/`) checks that `schema/*.json` and `web/src/types/*.d.ts` match `models.py` byte-for-byte, so commit the regenerated files together with the model change.
 
 ---
 
@@ -151,6 +151,12 @@ CI does not build the desktop app; the release workflow does, for every version 
 
 Pull requests into `main` can only be merged once all of these checks pass (see [docs/releasing.md](docs/releasing.md) §9). Running `make test` locally before opening a pull request is still quicker than waiting for CI. The Vitest tests in `web/src/core/__tests__/` are not in the repository, so CI does not run them.
 
+### Documentation
+
+A change to a command, option, setting, data field or API route updates its reference page in the same change: [docs/cli.md](docs/cli.md), [docs/configuration.md](docs/configuration.md), [docs/data-format.md](docs/data-format.md) or [docs/http-api.md](docs/http-api.md). `tests/test_docs.py` fails when a command, option, setting or route is missing there, or when a link between documents is broken. [docs/README.md](docs/README.md) is the index; a new page gets a line in it.
+
+The documentation is impersonal, puts the common case first, and explains each thing in one place that the others link to.
+
 ### Changelog and Releases
 
 A change that users would notice gets a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md). Releases are cut by tagging a version; [docs/releasing.md](docs/releasing.md) has the steps and what the release workflow publishes.
@@ -179,7 +185,7 @@ uv run pytest tests/test_ui_e2e.py -v
 
 When adding features or modifying the UI, preserve these core design constraints:
 
-1. **No task-manager clutter:** Do not add completion percentages (`%`), item counts (`(12)`), progress fractions (`3/5`), due dates, countdowns, streaks, or priority scores.
+1. **No task-manager clutter:** Do not add due dates, countdowns, streaks, priority scores or completion percentages (`%`). Counts of done and open items belong in the build so far of a project and nowhere else.
 2. **Comment-preserving YAML edits:** Always use `ruamel.yaml` helpers in [`src/workbench/yamlio.py`](src/workbench/yamlio.py) and [`src/workbench/edits.py`](src/workbench/edits.py) so comments and field ordering in `workbench-data` are preserved.
 3. **Never echo matched secrets:** Any new privacy rule in [`src/workbench/privacy.py`](src/workbench/privacy.py) must report only the offending YAML field path and rule name, never the matched secret value.
 4. **Keep `core/` and `ui/` separated:** Business logic, data derivation, and API calls belong in `web/src/core/`; layout, styling, and React components belong in `web/src/ui/` (see [web/README.md](web/README.md)).

@@ -4,7 +4,7 @@ Workbench runs its dashboard in one of two ways:
 
 | | Server mode | Desktop mode |
 | :--- | :--- | :--- |
-| **Where** | Docker on an always-on machine ([setup.md](setup.md)) | The laptop itself |
+| **Where** | Docker on an always-on machine ([Setup](setup.md#option-a-a-server-with-docker)) | The laptop itself |
 | **Reached from** | Every device on the tailnet | This computer only (`http://localhost:8420`) |
 | **Runs** | `docker compose up -d` | The Workbench menu-bar app, started at login |
 
@@ -18,7 +18,7 @@ The app is macOS-only for now, for Apple silicon. Each [release](https://github.
 
 - macOS 12 or later on Apple silicon.
 - Git (the Xcode command-line tools: `xcode-select --install`), and a Git login that can push to `workbench-data`, the same one the CLI uses.
-- A private `workbench-data` repository ([setup.md Step 1](setup.md#step-1-create-the-private-workbench-data-repository)) and a `~/.workbench/config.toml` that names it. The app's own CLI writes the config on first run (§3); no separate install is needed. The server clones the data repo into `~/.workbench/server`, apart from the CLI's clone in `~/.workbench/data`.
+- A private `workbench-data` repository ([Setup, step 1](setup.md#1-create-the-data-repository)) and a `~/.workbench/config.toml` that names it. The app's own CLI writes the config on first run (§3); no separate install is needed. The server clones the data repo into `~/.workbench/server`, apart from the CLI's clone in `~/.workbench/data`.
 
 To build it from source: [uv](https://docs.astral.sh/uv/), Node.js 22+, and Rust (`brew install rust` or [rustup](https://rustup.rs)).
 
@@ -69,7 +69,7 @@ On a new laptop the server has no data repository yet, and the menu shows `Stopp
    ```bash
    echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
    ```
-3. Run the setup wizard. It writes `~/.workbench/config.toml`, clones `workbench-data` and installs the coding-agent hooks ([setup.md Step 4](setup.md#step-4-set-up-the-laptop-cli--agent-hooks) describes its questions):
+3. Run the setup wizard. It writes `~/.workbench/config.toml`, clones `workbench-data` and installs the coding-agent hooks ([Setup](setup.md#run-the-wizard) describes its questions):
    ```bash
    workbench setup
    workbench discover --local
@@ -111,7 +111,7 @@ If `~/.local/bin/workbench` already exists from another install (such as `uv too
 
 ## 6. Network Access
 
-The server listens on `127.0.0.1` only, so no other machine can connect to it. It also rejects any request whose `Host` header is not `localhost` or `127.0.0.1`, so a web page that points its own domain at `127.0.0.1` (DNS rebinding) cannot read or edit the dashboard through the browser. `workbench serve` applies the same check whenever it listens on `127.0.0.1` or `localhost`; see `WORKBENCH_ALLOWED_HOSTS` in [reference.md](reference.md#4-server-environment-variables).
+The server listens on `127.0.0.1` only, so no other machine can connect to it. It also rejects any request whose `Host` header is not `localhost` or `127.0.0.1`, so a web page that points its own domain at `127.0.0.1` (DNS rebinding) cannot read or edit the dashboard through the browser. `workbench serve` applies the same check whenever it listens on `127.0.0.1` or `localhost`; see `WORKBENCH_ALLOWED_HOSTS` in [Configuration](configuration.md#server-environment-variables).
 
 ## 7. Troubleshooting
 
