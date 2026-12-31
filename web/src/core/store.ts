@@ -21,6 +21,7 @@ import {
   EMPTY_SNAPSHOT,
   EMPTY_SYNC_STATUS,
   binUrls,
+  clashUrl,
   defaultApi,
   fieldUrls,
   statusUrls,
@@ -701,6 +702,8 @@ export interface WorkbenchActions {
   restoreFromBin: (kind: BinKind, entry: string) => Promise<BinRestore | null>;
   /** Delete a bin entry permanently now (not optimistic). */
   purgeFromBin: (kind: BinKind, entry: string) => Promise<boolean>;
+  /** Settle an edit made in two places: keep the version `here`, or save the one from `there`. */
+  settleClash: (clashId: string, use: "here" | "there") => Promise<boolean>;
   /** The shared "apply locally, POST, adopt server result, revert on failure" pattern. */
   optimisticWrite: (write: OptimisticWrite) => Promise<boolean>;
 }
@@ -717,7 +720,10 @@ export interface WorkbenchStore {
 
 export interface CreateWorkbenchOptions {
   api?: WorkbenchApi;
-  /** Re-fetch the snapshot every N ms; 0/undefined = only on start and after writes/syncs. */
+  /**
+   * Ask the server every N ms whether there is something new, and load it when there is (default
+   * 5000). Not while the page is hidden. 0 = only on start and after writes/syncs.
+   */
   pollIntervalMs?: number;
   initialState?: Partial<WorkbenchState>;
 }
@@ -753,6 +759,7 @@ const withSuggestionAt = (p: Project, suggestion: Suggestion, index: number): Pr
   return { ...p, suggestions: next };
 };
 
+const DEFAULT_POLL_MS = 5000;
 const STATUS_FAILURE = "Could not save status update — reverted change.";
 const FIELDS_FAILURE = "Could not save edit — reverted change.";
 
@@ -1299,6 +1306,13 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     return { kind: result.kind ?? kind, id: result.id ?? binEntryId(entry) };
   };
 
+  const settleClash: WorkbenchActions["settleClash"] = async (clashId, use) =>
+    (await serverWrite(
+      `clash:${clashId}`,
+      (a) => a.postJson(clashUrl(clashId), { use }),
+      "Could not settle this.",
+    )) !== null;
+
   const purgeFromBin: WorkbenchActions["purgeFromBin"] = async (kind, entry) =>
     (await binWrite(
       pendingKeys.binEntry(kind, entry),
@@ -1436,6 +1450,26 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     }));
   };
 
+  /** Cheap: the snapshot is only loaded when the server has another one. */
+  const poll = async () => {
+    if (typeof document !== "undefined" && document.hidden) return;
+    const status = await api.fetchStatus();
+    if (!status) return;
+    if (JSON.stringify(status) !== JSON.stringify(state.syncStatus)) {
+      setState((s) => ({ ...s, syncStatus: status }));
+    }
+    const shown = state.snapshot;
+    const busy = () => Object.keys(state.pending).length > 0;
+    if (!status.last_good_commit || status.last_good_commit === shown.commit || busy()) return;
+    const { snapshot } = await api.fetchAll();
+    // An edit made in the meantime is newer than what was asked for: leave it to the next round
+    if (snapshot && state.snapshot === shown && !busy()) setState((s) => ({ ...s, snapshot }));
+  };
+
+  const onVisible = () => {
+    if (!document.hidden) void poll();
+  };
+
   const sync = async () => {
     if (await api.triggerSync()) await refresh();
   };
@@ -1481,6 +1515,7 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     deleteLearningPath,
     restoreFromBin,
     purgeFromBin,
+    settleClash,
     dismissError: () => setState((s) => (s.lastError ? { ...s, lastError: null } : s)),
     optimisticWrite,
   };
@@ -1491,13 +1526,20 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     actions,
     start: () => {
       void refresh();
-      if (options.pollIntervalMs && options.pollIntervalMs > 0 && !pollTimer) {
-        pollTimer = setInterval(() => void refresh(), options.pollIntervalMs);
+      const every = options.pollIntervalMs ?? DEFAULT_POLL_MS;
+      if (every > 0 && !pollTimer) {
+        pollTimer = setInterval(() => void poll(), every);
+        if (typeof document !== "undefined") {
+          document.addEventListener("visibilitychange", onVisible);
+        }
       }
     },
     stop: () => {
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = null;
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisible);
+      }
     },
   };
 }

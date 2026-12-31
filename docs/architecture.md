@@ -106,11 +106,33 @@ Every write to `workbench-data` must pass three checks before a commit is pushed
 *`server/`*
 
 - **Sync (`sync.py`):** on startup the server loads its cached `snapshot.json`, then every `WORKBENCH_POLL_SECONDS` fetches `origin/main` into its own clone, validates the fetched commit in a staging worktree and, only if it is valid, swaps in a new snapshot (projects, learning paths, topic Markdown, the Today's Work list from `today.yaml`, each entry's last change time from `git log`, and the build so far of each project). An invalid commit keeps the last good snapshot and is reported in `/api/status`. A sync never raises, and one lock serializes all git work on the clone.
+- **Local saves (`sync.py`, `combine.py`):** with `WORKBENCH_LOCAL_SAVES` on, saves go to the server's own clone first ([Local saves](#local-saves)).
 - **Build so far (`workbench/progress.py`):** for each project, how many of the smallest items have each status, what is being worked on, what waits for an unfinished dependency, what can be started, and the latest content changes from the history of `workbench-data`. It is worked out from the data on every sync, never stored and without AI. The web UI, the connector's `show_card` and `workbench summary` show the same result.
 - **Writes (`writes/`):** each dashboard edit opens a worktree, applies the change with `edits.py`, runs the same validation and semantic checks as the CLI, commits an `edit(...)` message, rebases and pushes with retries, then resyncs and returns the new snapshot. `POST /api/today` replaces the list in `today.yaml` through the same transaction without the semantic check; it stores only the chosen roots, which the UI expands.
 - **Discovery:** with `WORKBENCH_GITHUB_OWNERS` set, the server runs GitHub discovery once a day.
 - **UI (`app.py`):** the built UI is served from `WORKBENCH_WEB_DIST` if set, else the copy inside the installed package (`workbench/web_dist`, added to the wheel by `packaging/hatch_build.py` when `web/dist` is built), else the checkout's `web/dist`. The server runs in the Docker image, with `workbench serve`, or inside the desktop app.
 - **Host check (`app.py`):** with `WORKBENCH_ALLOWED_HOSTS` set, requests addressed to any other host name are rejected (`400`). `workbench serve` sets it to `127.0.0.1,localhost` when listening on loopback, which blocks DNS rebinding; the Docker server leaves it unset.
+
+## Local saves
+
+With `WORKBENCH_LOCAL_SAVES=1` (the default in `docker-compose.yml`), the server's own clone has the current data and GitHub is the backup and the meeting point with other computers. Without it, as in the desktop app and `workbench serve`, a save counts once it is pushed.
+
+- **Saving:** the edit is committed in a worktree, checked, and becomes the ref `refs/workbench/<branch>` in the clone. No network is involved. Files that passed validation before and did not change are not read again (`CheckCache` in `validate.py`), so a save costs about as much as the card it changes.
+- **Sending:** the background loop wakes after each save and exchanges commits with GitHub. When GitHub cannot be reached it tries again after 15 seconds, then less often, up to every 5 minutes. `/api/status` tells how many saves are waiting, and the page shows it.
+- **Restarting:** the server starts from its own copy without waiting for GitHub, so unsent saves survive a restart. They are lost only with the disk.
+- **Combining (`combine.py`, `workbench/merge.py`):** when both sides have new commits, cards are merged item by item, by id, into a merge commit. Commits are never rewritten, so an id reported after a save stays valid for `workbench undo`.
+
+| Changed here and on GitHub | Result |
+| :--- | :--- |
+| Different items, or different fields of one item | Both are kept |
+| The same field | The version here stays; the page offers the other one |
+| An item deleted on one side, changed on the other | It is kept, and the page says so |
+| A card deleted on one side, changed on the other | It stays in the bin, with the changes in it |
+| Together they would not be valid | The card stays as it is here; the page offers the other one as a whole |
+
+These are the clashes in `/api/status`, kept in `clashes.json` in the state folder until they are settled. If the version on GitHub is itself invalid, it is not taken over: saves go on, and are sent once GitHub is fixed.
+
+Turning local saves off again sends what is left at the next start.
 
 ## The graph
 

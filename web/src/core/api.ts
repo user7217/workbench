@@ -85,6 +85,39 @@ export interface SyncStatus {
     since: string;
     message: string;
   } | null;
+  /**
+   * How far GitHub is behind the server, when the server saves to its own copy first. Null when
+   * every save is pushed before it counts; older servers omit it.
+   */
+  backup?: {
+    /** Saves GitHub does not have yet. */
+    pending: number;
+    /** When the oldest of them was made (ISO 8601). */
+    since: string | null;
+    /** Why the last exchange with GitHub failed. */
+    error: string | null;
+  } | null;
+  /** Edits made in two places that could not both be kept, oldest first. Older servers omit it. */
+  clashes?: Clash[];
+}
+
+/** Two edits of the same thing. The version `here` is in the data; `there` can still be picked. */
+export interface Clash {
+  id: string;
+  /** "value": both set the same field. "kept": one side deleted what the other changed. */
+  kind: "value" | "kept";
+  /** The file in the data repo. */
+  path: string;
+  /** The item in the card, or null for the card itself. */
+  item: string | null;
+  /** A field name, or "place", "parent", "file" (the whole file, values left out) or "". */
+  field: string;
+  here: unknown;
+  there: unknown;
+  card_name: string;
+  item_name: string;
+  /** ISO 8601. */
+  at: string;
 }
 
 /** Server answer to a successful write. Either part may be missing. */
@@ -175,6 +208,16 @@ export async function fetchAll(): Promise<{
   }
 }
 
+/** Only the sync status, which is small enough to ask for every few seconds; null if it fails. */
+export async function fetchStatus(): Promise<SyncStatus | null> {
+  try {
+    const res = await fetch("/api/status");
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Ask the server to pull the data repo now. Resolves true when the server accepted it. */
 export async function triggerSync(): Promise<boolean> {
   try {
@@ -250,6 +293,9 @@ export const binUrls = {
   purge: (kind: BinKind, entry: string) => `/api/bin/${enc(kind)}/${enc(entry)}/purge`,
 };
 
+/** Settle a clash; body `{use: "here" | "there"}`. */
+export const clashUrl = (clashId: string) => `/api/clashes/${enc(clashId)}`;
+
 /** Today's Work: one endpoint that replaces the stored list (refused with 403 while turned off). */
 export const todayUrl = "/api/today";
 
@@ -269,8 +315,9 @@ export function todayBody(day: string, entries: TodayEntry[]) {
 /** The API surface the store uses; tests and alternative backends can pass their own. */
 export interface WorkbenchApi {
   fetchAll: typeof fetchAll;
+  fetchStatus: typeof fetchStatus;
   triggerSync: typeof triggerSync;
   postJson: typeof postJson;
 }
 
-export const defaultApi: WorkbenchApi = { fetchAll, triggerSync, postJson };
+export const defaultApi: WorkbenchApi = { fetchAll, fetchStatus, triggerSync, postJson };

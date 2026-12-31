@@ -100,6 +100,74 @@ def build_minimal_discovered_project_map(
     return cm
 
 
+def add_discovered_repos(wt_dir: Path, candidates: list[DiscoveredRepoCandidate]) -> list[str]:
+    """Write a blank card for every candidate that is not known yet; returns the new project ids."""
+    existing_projects = load_existing_projects(wt_dir)
+    known_root_commits: set[str] = set()
+    known_githubs: set[str] = set()
+    used_ids: set[str] = set(existing_projects.keys())
+
+    for proj in existing_projects.values():
+        for r in proj.repos:
+            if isinstance(r, dict):
+                rc = r.get("root_commit")
+                gh = r.get("github")
+            else:
+                rc = r.root_commit
+                gh = r.github
+            if rc:
+                known_root_commits.add(rc)
+            if gh:
+                known_githubs.add(gh.lower())
+
+    # Repos of deleted projects stay out of discovery for good (bin/ignored-repos.yaml)
+    ignored = load_ignored_repos(wt_dir)
+
+    registered_ids: list[str] = []
+    for cand in candidates:
+        if not cand.root_commit:
+            continue
+        if is_repo_ignored(ignored, cand.root_commit, cand.github):
+            continue
+        if cand.root_commit in known_root_commits:
+            continue
+        if cand.github and cand.github.lower() in known_githubs:
+            continue
+
+        base_id = slugify_name(cand.name)
+        proj_id = base_id
+        suffix = 2
+        while proj_id in used_ids:
+            s_str = f"-{suffix}"
+            proj_id = f"{base_id[: 48 - len(s_str)]}{s_str}"
+            suffix += 1
+
+        used_ids.add(proj_id)
+        known_root_commits.add(cand.root_commit)
+        if cand.github:
+            known_githubs.add(cand.github.lower())
+
+        cm = build_minimal_discovered_project_map(proj_id, cand)
+        target_file = wt_dir / "projects" / proj_id / "project.yaml"
+        dump_yaml_roundtrip(cm, target_file)
+
+        # Validate before committing
+        vres, _, _ = validate_project_file(target_file, expected_dir_id=proj_id)
+        if not vres.ok:
+            target_file.unlink(missing_ok=True)
+            continue
+
+        registered_ids.append(proj_id)
+    return registered_ids
+
+
+def discovery_message(registered_ids: list[str], source: str) -> str:
+    return build_message(
+        "discover",
+        f"register {len(registered_ids)} repo(s) via {source}: {', '.join(registered_ids)}",
+    )
+
+
 def register_discovered_repos(
     data_repo_dir: Path,
     candidates: list[DiscoveredRepoCandidate],
@@ -121,70 +189,11 @@ def register_discovered_repos(
     create_worktree(data_repo_dir, wt_dir, ref=f"origin/{branch}", env=env)
 
     try:
-        existing_projects = load_existing_projects(wt_dir)
-        known_root_commits: set[str] = set()
-        known_githubs: set[str] = set()
-        used_ids: set[str] = set(existing_projects.keys())
-
-        for proj in existing_projects.values():
-            for r in proj.repos:
-                if isinstance(r, dict):
-                    rc = r.get("root_commit")
-                    gh = r.get("github")
-                else:
-                    rc = r.root_commit
-                    gh = r.github
-                if rc:
-                    known_root_commits.add(rc)
-                if gh:
-                    known_githubs.add(gh.lower())
-
-        # Repos of deleted projects stay out of discovery for good (bin/ignored-repos.yaml)
-        ignored = load_ignored_repos(wt_dir)
-
-        registered_ids: list[str] = []
-        for cand in candidates:
-            if not cand.root_commit:
-                continue
-            if is_repo_ignored(ignored, cand.root_commit, cand.github):
-                continue
-            if cand.root_commit in known_root_commits:
-                continue
-            if cand.github and cand.github.lower() in known_githubs:
-                continue
-
-            base_id = slugify_name(cand.name)
-            proj_id = base_id
-            suffix = 2
-            while proj_id in used_ids:
-                s_str = f"-{suffix}"
-                proj_id = f"{base_id[: 48 - len(s_str)]}{s_str}"
-                suffix += 1
-
-            used_ids.add(proj_id)
-            known_root_commits.add(cand.root_commit)
-            if cand.github:
-                known_githubs.add(cand.github.lower())
-
-            cm = build_minimal_discovered_project_map(proj_id, cand)
-            target_file = wt_dir / "projects" / proj_id / "project.yaml"
-            dump_yaml_roundtrip(cm, target_file)
-
-            # Validate before committing
-            vres, _, _ = validate_project_file(target_file, expected_dir_id=proj_id)
-            if not vres.ok:
-                target_file.unlink(missing_ok=True)
-                continue
-
-            registered_ids.append(proj_id)
-
+        registered_ids = add_discovered_repos(wt_dir, candidates)
         if not registered_ids:
             return []
 
-        msg = build_message(
-            "discover",
-            f"register {len(registered_ids)} repo(s) via {commit_source}: {', '.join(registered_ids)}",
-        )
+        msg = discovery_message(registered_ids, commit_source)
         commit_all(wt_dir, msg, env=env)
 
         for _attempt in range(3):

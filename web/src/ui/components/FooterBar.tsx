@@ -1,14 +1,17 @@
 /**
- * The footer: the failed-sync and failed-update banners, the synced commit and the
+ * The footer: the failed-sync, failed-update and backup banners, clashes, the synced commit and the
  * "Check for updates" link.
  */
 import { useState } from "react";
 import { useWorkbench } from "@workbench-core";
+import { Clashes } from "./Clashes";
 
 export function FooterBar() {
   const wb = useWorkbench();
   const { snapshot, syncStatus } = wb;
   const [errorExpanded, setErrorExpanded] = useState(false);
+  const { backup } = syncStatus;
+  const unsent = backup?.pending ?? 0;
 
   return (
     <footer className="footer-bar" data-testid="footer-bar">
@@ -43,11 +46,23 @@ export function FooterBar() {
         </div>
       )}
 
+      {backup?.error && unsent > 0 && (
+        <div className="footer-amber-banner" data-testid="backup-banner" title={backup.error}>
+          <span>
+            {unsent === 1 ? "1 change is" : `${unsent} changes are`} saved here but not backed up to
+            GitHub yet. Trying again by itself.
+          </span>
+        </div>
+      )}
+
+      <Clashes />
+
       <div className="footer-main-row">
-        <span>
+        <span data-testid="sync-line">
           {snapshot.commit ? (
             <>
-              Synced · commit <code>{snapshot.commit.slice(0, 7)}</code>
+              {unsent > 0 ? "Saved, sending to GitHub" : "Synced"} · commit{" "}
+              <code>{snapshot.commit.slice(0, 7)}</code>
             </>
           ) : (
             "Waiting for initial sync..."

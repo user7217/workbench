@@ -115,7 +115,6 @@ Create the key *before* starting the container. If the file is missing, Docker m
 cat > .env << 'EOF'
 WORKBENCH_DATA_REMOTE=git@github.com:<github-user>/workbench-data.git
 WORKBENCH_BRANCH=main
-WORKBENCH_POLL_SECONDS=600
 WORKBENCH_BIND=100.101.102.103
 WORKBENCH_GITHUB_OWNERS=<github-user>
 WORKBENCH_GITHUB_READ_TOKEN=
@@ -139,6 +138,8 @@ To run unreleased code from the clone instead: `docker compose up -d --build`.
 - Open `http://100.101.102.103:8420/api/status` — confirm `"last_error": null` and `"last_good_commit"` is populated.
 - Open `http://100.101.102.103:8420` — confirm the Workbench UI loads. With MagicDNS on, `http://<server-name>:8420` works too.
 - Change one status in the dashboard and check that an `edit(<project-id>): ...` commit appears in `workbench-data` on GitHub (this proves the deploy key can push), then change it back.
+
+On each computer with the CLI, set `server_url = "http://<server-name>:8420"` in `~/.workbench/config.toml`, so changes from there show up at once.
 
 Then turn on [automatic updates](#automatic-updates).
 
@@ -177,7 +178,7 @@ For option A.
 
 ### Automatic updates
 
-The data reaches the server by itself: it is fetched every `WORKBENCH_POLL_SECONDS` (10 minutes). Workbench itself changes only when [`packaging/docker/update.sh`](../packaging/docker/update.sh) moves it to a new release. It deploys **releases only**, never commits on `main` or unfinished tags:
+The data reaches the server by itself: it is fetched every minute (`WORKBENCH_POLL_SECONDS`), or right after a push from a computer that has `server_url` in its [`config.toml`](configuration.md). Workbench itself changes only when [`packaging/docker/update.sh`](../packaging/docker/update.sh) moves it to a new release. It deploys **releases only**, never commits on `main` or unfinished tags:
 
 1. It asks GitHub for the repository's latest release (published, not a pre-release). If the container already runs that version, it stops there.
 2. It pulls `ghcr.io/user7217/workbench:<version>`. If that fails (for example while the release workflow is still building), nothing changes and the next run tries again.

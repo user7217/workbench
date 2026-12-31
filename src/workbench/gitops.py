@@ -275,6 +275,30 @@ def rebase_onto(
     return True
 
 
+def read_ref(repo_dir: Path, ref: str, env: dict[str, str] | None = None) -> str | None:
+    """The commit a full ref name (refs/...) points to, or None if there is no such ref."""
+    proc = run_git(["show-ref", "--verify", "--hash", ref], cwd=repo_dir, env=env, check=False)
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def is_ancestor(repo_dir: Path, older: str, newer: str, env: dict[str, str] | None = None) -> bool:
+    """Whether everything in `older` is already in `newer` (also when they are the same)."""
+    args = ["merge-base", "--is-ancestor", older, newer]
+    return run_git(args, cwd=repo_dir, env=env, check=False).returncode == 0
+
+
+def commit_merge(
+    worktree_path: Path, message: str, other_parent: str, env: dict[str, str] | None = None
+) -> str:
+    """Commit everything in the worktree on top of its HEAD and `other_parent`; returns the commit."""
+    run_git(["add", "-A"], cwd=worktree_path, env=env)
+    tree = run_git(["write-tree"], cwd=worktree_path, env=env).stdout.strip()
+    args = ["commit-tree", tree, "-p", "HEAD", "-p", other_parent, "-m", message]
+    commit = run_git(args, cwd=worktree_path, env=env).stdout.strip()
+    run_git(["reset", "--soft", commit], cwd=worktree_path, env=env)
+    return commit
+
+
 def push_head_to_branch(
     worktree_path: Path, branch: str = "main", env: dict[str, str] | None = None
 ) -> bool:

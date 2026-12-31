@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -180,15 +181,21 @@ def run_github_discovery(
     work_root: Path | None = None,
     env: dict[str, str] | None = None,
     client: httpx.Client | None = None,
+    register: Callable[[list[DiscoveredRepoCandidate]], list[str]] | None = None,
 ) -> GitHubDiscoveryResult:
-    """Run GitHub discovery and register unknown repositories in a single commit."""
+    """Run GitHub discovery and register unknown repositories in a single commit.
+
+    `register` saves the candidates instead of pushing them from `data_repo_dir` (the server).
+    """
     candidates, res = fetch_github_candidates(
         github_owners=github_owners,
         token=token,
         api_base=api_base,
         client=client,
     )
-    if candidates and not res.rate_limited:
+    if candidates and not res.rate_limited and register is not None:
+        res.registered_ids = register(candidates)
+    elif candidates and not res.rate_limited:
         registered = register_discovered_repos(
             data_repo_dir=data_repo_dir,
             candidates=candidates,

@@ -2,22 +2,12 @@
 
 from __future__ import annotations
 
-import secrets
-
 import typer
 
 from workbench import commitmsg
-from workbench.cli._common import _get_data_repo_dir
-from workbench.config import get_workbench_dir, load_local_config
-from workbench.gitops import (
-    GitError,
-    create_worktree,
-    fetch_origin,
-    get_head_commit,
-    push_head_to_branch,
-    remove_worktree,
-    run_git,
-)
+from workbench.cli._common import _get_data_repo_dir, _open_fresh_worktree, _push_worktree
+from workbench.config import load_local_config
+from workbench.gitops import fetch_origin, remove_worktree, run_git
 
 app = typer.Typer()
 
@@ -92,14 +82,12 @@ def cmd_history(
 def cmd_undo(
     commit: str = typer.Argument(..., help="Commit SHA in workbench-data to revert"),
 ) -> None:
-    """Revert a commit in workbench-data and push to origin/main."""
-    wb_dir = get_workbench_dir()
-    data_dir = _get_data_repo_dir()
-    cfg = load_local_config()
-    fetch_origin(data_dir, branch=cfg.branch)
+    """Revert a commit in workbench-data and push to origin/main.
 
-    wt_dir = wb_dir / "work" / f"undo-{secrets.token_hex(4)}"
-    create_worktree(data_dir, wt_dir, ref=f"origin/{cfg.branch}")
+    The result is checked like any other change, so an undo that would leave broken data (such as
+    removing an item that another one needs by now) is refused.
+    """
+    data_dir, wt_dir = _open_fresh_worktree("undo", "commit")
     try:
         target = run_git(["log", "-1", "--format=%H%n%s", commit], cwd=wt_dir, check=False)
         if target.returncode != 0:
@@ -114,22 +102,19 @@ def cmd_undo(
         message = commitmsg.build_message(
             "undo", f"revert {full_sha[:8]} ({subject})", parsed.scope if parsed else None
         )
-        proc = run_git(["commit", "-m", message], cwd=wt_dir, check=False)
-        if proc.returncode != 0:
-            typer.echo(
-                f"Error reverting {commit}: {proc.stdout.strip() or proc.stderr.strip()}", err=True
-            )
+        new_sha = _push_worktree(
+            wt_dir,
+            message,
+            allow_removals=True,
+            mark_seen=False,
+            llm_review=False,
+            announce=False,
+            fetched=True,
+            by_hand=False,
+        )
+        if new_sha is None:
+            typer.echo(f"Error reverting {commit}: nothing left to undo.", err=True)
             raise typer.Exit(code=2)
-
-        if not push_head_to_branch(wt_dir, branch=cfg.branch):
-            typer.echo("Error pushing revert commit.", err=True)
-            raise typer.Exit(code=2)
-
-        new_sha = get_head_commit(wt_dir, "HEAD") or ""
-        try:
-            run_git(["reset", "--hard", f"origin/{cfg.branch}"], cwd=data_dir, check=False)
-        except GitError:
-            pass
         typer.echo(f"Reverted {full_sha[:8]} -> pushed {new_sha[:8]}")
     finally:
         remove_worktree(data_dir, wt_dir)

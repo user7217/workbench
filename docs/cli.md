@@ -31,7 +31,7 @@ Below, `<card>` is the id of a project or a learning path, and `<item>` the id o
 | `workbench begin` | Open a private copy of a card and print the path of the file to edit. Without options, the project of the current repository.<br>`--id <project>`<br>`--learning <path>` |
 | `workbench push <path>` | Check, commit and push such a copy.<br>`-m`, `--message <text>` (required)<br>`--allow-removals`: allow dropping items, or more than 30% of the text |
 | `workbench validate [<path>]` | Check a metadata file or a whole data folder without pushing (default: the local clone) |
-| `workbench undo <sha>` | Revert one commit in `workbench-data` and push the revert |
+| `workbench undo <sha>` | Revert one commit in `workbench-data` and push the revert. Checked like any other change, so it is refused when it would leave broken data |
 
 ## Create and connect cards
 

@@ -8,6 +8,7 @@ from workbench.cli._common import _get_data_repo_dir
 from workbench.cli.fill import fill_new_cards
 from workbench.config import load_local_config
 from workbench.discovery.local import run_local_discovery
+from workbench.notify import notify_server
 
 app = typer.Typer()
 
@@ -26,6 +27,7 @@ def cmd_discover(
         raise typer.Exit(code=2) from None
 
     if registered:
+        notify_server(cfg)
         typer.echo(f"Registered {len(registered)} repository(s): {', '.join(registered)}")
     else:
         typer.echo("No new repositories discovered.")

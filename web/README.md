@@ -183,6 +183,7 @@ Writes — **the bin** (*not* optimistic; a page showing a deleted card goes Hom
 | `deleteProject(projectId)`, `deleteLearningPath(pathId)` → `Promise<BinMove \| null>` | Move a card to the bin. The result has the `entry` to restore and the `detached` child projects. |
 | `restoreFromBin(kind, entry)` → `Promise<BinRestore \| null>` | Bring an entry back. Refused (409) while an active card has the same id. |
 | `purgeFromBin(kind, entry)` → `Promise<boolean>` | Delete an entry permanently now. |
+| `settleClash(id, use)` → `Promise<boolean>` | Settle an edit made in two places (`syncStatus.clashes`): keep the version `"here"` or save the one from `"there"`. |
 
 Writes — **suggestions inbox and Today's Work** (optimistic: the change shows at once and is taken
 back if the server refuses):

@@ -508,7 +508,7 @@ class RestoreResult:
     related_dropped: list[str] = field(default_factory=list)
 
 
-def _drop_missing_related(root: Path, path_file: Path) -> list[str]:
+def drop_missing_related(root: Path, path_file: Path) -> list[str]:
     """Remove related_projects entries naming no active project; returns the ids removed."""
     doc = load_yaml_roundtrip(path_file)
     related = doc.get("related_projects") if isinstance(doc, CommentedMap) else None
@@ -572,7 +572,7 @@ def restore_entry(root: Path, kind: BinKind, entry: str) -> RestoreResult:
 
     result = RestoreResult(kind=kind, id=entity_id, entry=entry)
     if kind == "learning":
-        result.related_dropped = _drop_missing_related(root, dest / MAIN_FILES[kind])
+        result.related_dropped = drop_missing_related(root, dest / MAIN_FILES[kind])
     if kind == "project":
         main = dest / MAIN_FILES[kind]
         doc = load_yaml_roundtrip(main)

@@ -4,8 +4,11 @@ fingerprint-based hook decisions, and the two-skill installer."""
 from __future__ import annotations
 
 import json
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import typer
@@ -722,3 +725,54 @@ def test_installer_installs_both_skills_and_removes_only_our_old_ones(tmp_path: 
     (old / "extra.md").write_text("keep", encoding="utf-8")
     run_install(home3, claude=True)
     assert not (old / "SKILL.md").exists() and (old / "extra.md").exists()
+
+
+def test_undo_is_refused_when_it_would_break_the_data(
+    demo: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = demo["data"]
+    monkeypatch.chdir(demo["ws_repo"])
+    _invoke(["add", WS, "--under", "enclosure", "--name", "Vent"])
+    added = _remote_sha(data)
+    _invoke(["set", WS, "mast-clamp", "--depends-on", "vent"])
+    before = _remote_sha(data)
+
+    res = runner.invoke(app, ["undo", added])
+    assert res.exit_code != 0
+    assert "vent" in res.output
+    assert _remote_sha(data) == before
+    assert not list((demo["home"] / ".workbench" / "work").glob("undo-*"))
+
+    # Once nothing needs it any more, the same undo works and says nothing about dates
+    _invoke(["undo", before])
+    assert "edited by agent" not in _invoke(["undo", added]).output
+    assert _find(_remote_project(data, WS)["phases"], "vent") is None
+
+
+class _Server(BaseHTTPRequestHandler):
+    calls: ClassVar[list[tuple[str, str | None]]] = []
+
+    def do_POST(self) -> None:
+        self.calls.append((self.path, self.headers.get("X-Workbench")))
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def test_the_server_is_told_after_a_push(demo: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(demo["ws_repo"])
+    server = HTTPServer(("127.0.0.1", 0), _Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    cfg = load_local_config(home_dir=demo["home"])
+    cfg.server_url = f"http://127.0.0.1:{server.server_port}/"
+    save_local_config(cfg, home_dir=demo["home"])
+    _invoke(["set", WS, "radio-tx", "--status", "done"])
+    assert _Server.calls == [("/api/sync", "1")]
+    server.shutdown()
+    server.server_close()
+
+    # A server that is off is no problem
+    _invoke(["set", WS, "radio-tx", "--status", "in_progress"])
+    assert len(_Server.calls) == 1

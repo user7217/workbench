@@ -29,6 +29,7 @@ from workbench.gitops import (
     run_git,
     show_file_at_ref,
 )
+from workbench.notify import notify_server
 from workbench.privacy import build_free_text_diff, run_llm_privacy_reviewer
 from workbench.semantic import check_semantic_diff
 from workbench.validate import (
@@ -103,6 +104,7 @@ def _push_worktree(
     llm_review: bool = True,
     announce: bool = True,
     fetched: bool = False,
+    by_hand: bool = True,
 ) -> str | None:
     """Shared push pipeline; returns the pushed commit sha, or None when nothing changed.
 
@@ -110,7 +112,8 @@ def _push_worktree(
     as seen for the Stop hook. llm_review=False skips only the LLM privacy reviewer (the
     deterministic privacy scan always runs). announce=False suppresses the result lines so
     the caller prints its own. fetched=True skips the first fetch before rebasing when the
-    caller just fetched (a push race still re-fetches on retry).
+    caller just fetched (a push race still re-fetches on retry). by_hand=False: nobody edited
+    the files, so a different `updated` or `origin` in them is set right without a warning.
     """
     data_dir = _get_data_repo_dir()
     cfg = load_local_config()
@@ -206,7 +209,8 @@ def _push_worktree(
                 old_plain.get("updated") if old_plain is not None else baseline_info.get("updated")
             )
             if (
-                expected_prev_updated is not None
+                by_hand
+                and expected_prev_updated is not None
                 and plain_before.get("updated") != expected_prev_updated
             ):
                 all_warnings.append(
@@ -222,7 +226,8 @@ def _push_worktree(
                     else baseline_info.get("origin", "agent")
                 )
                 if (
-                    expected_prev_origin is not None
+                    by_hand
+                    and expected_prev_origin is not None
                     and plain_before.get("origin") != expected_prev_origin
                 ):
                     all_warnings.append(
@@ -367,8 +372,9 @@ def _push_worktree(
         )
         raise typer.Exit(code=2)
 
-    # 6. Remove worktree on success and mark local repo seen
+    # 6. Remove worktree on success, tell the server and mark local repo seen
     remove_worktree(data_dir, wt_dir)
+    notify_server(cfg)
     try:
         run_git(["reset", "--hard", f"origin/{cfg.branch}"], cwd=data_dir, check=False)
     except GitError:

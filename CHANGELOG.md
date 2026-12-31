@@ -6,6 +6,21 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+### Added
+
+- **Saves on the server are immediate:** the Docker server saves to its own copy of the data and sends it to GitHub in the background, so a save takes under a second and works while GitHub is down. The page says so when changes are not backed up yet. `WORKBENCH_LOCAL_SAVES=0` turns it off; the desktop app and `workbench serve` work as before.
+- **Edits made in two places at once are combined item by item.** When both changed the same field, the server's version stays and the page offers the other one.
+- **Changes from a computer show up at once:** with `server_url` in `~/.workbench/config.toml`, the CLI tells the server after each push. An open page now loads new data by itself.
+
+### Changed
+
+- **The Docker server checks GitHub every minute** instead of every 10. A `WORKBENCH_POLL_SECONDS=600` in an existing `.env` still applies; remove the line to get the new default.
+- **Only changed cards are checked again** on a save or sync, which makes saves cheaper for the server everywhere.
+
+### Fixed
+
+- **`workbench undo` checks the result** like any other change, and tries again when something else was pushed at the same time. Before, it could leave broken data.
+
 ## [0.9.1] - 2026-12-26
 
 ### Fixed
