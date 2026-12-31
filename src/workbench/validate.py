@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,46 @@ class ValidationResult:
     def merge(self, other: ValidationResult) -> None:
         self.errors.extend(other.errors)
         self.warnings.extend(other.warnings)
+
+
+class CheckCache:
+    """Remembers files that passed validation, so a whole-repo check only reads what changed.
+
+    One entry per repo-relative path, valid while the file's content (and that of the topic notes
+    beside it) is the same. Only clean results are kept: a file with errors is checked again every
+    time. What it hands out is shared, so callers must not change it. Not thread-safe; the server
+    uses it under its repo lock.
+    """
+
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[str, Any]] = {}
+        self._seen: set[str] = set()
+
+    def check(
+        self,
+        rel_path: str,
+        files: list[Path],
+        compute: Callable[[], tuple[ValidationResult, Any]],
+    ) -> tuple[ValidationResult, Any]:
+        digest = hashlib.sha256()
+        for file in files:
+            data = file.read_bytes()
+            digest.update(f"{file.name}:{len(data)}:".encode())
+            digest.update(data)
+        key = digest.hexdigest()
+        self._seen.add(rel_path)
+        known = self._entries.get(rel_path)
+        if known is not None and known[0] == key:
+            return ValidationResult(), known[1]
+        res, value = compute()
+        if res.ok and not res.warnings:
+            self._entries[rel_path] = (key, value)
+        return res, value
+
+    def forget_missing(self) -> None:
+        """Drop the files that were not asked about since the last call (deleted ones)."""
+        self._entries = {k: v for k, v in self._entries.items() if k in self._seen}
+        self._seen = set()
 
 
 def _format_pydantic_error(err: ValidationError, prefix: str = "") -> list[str]:
@@ -136,7 +178,7 @@ def _load_plain_or_none(path: Path, res: ValidationResult, rel_path: str) -> Any
         return None
 
 
-def validate_bin(repo_root: Path) -> ValidationResult:
+def validate_bin(repo_root: Path, cache: CheckCache | None = None) -> ValidationResult:
     """The bin's shape: ignored-repos.yaml, and each entry's deleted.yaml and main file.
 
     The deleted projects' and learning paths' own files are not part of the active checks
@@ -145,16 +187,21 @@ def validate_bin(repo_root: Path) -> ValidationResult:
     from workbench import bin as wbbin
 
     res = ValidationResult()
+    cache = cache or CheckCache()
+
+    def check(path: Path, rel_path: str) -> ValidationResult:
+        return cache.check(rel_path, [path], lambda: (validate_bin_file(path, rel_path), None))[0]
+
     ignored = repo_root / BIN_IGNORED_REPOS
     if ignored.is_file():
-        res.merge(validate_bin_file(ignored, BIN_IGNORED_REPOS))
+        res.merge(check(ignored, BIN_IGNORED_REPOS))
     for kind, entry_dir in wbbin.entry_dirs(repo_root):
         rel = entry_dir.relative_to(repo_root).as_posix()
         deleted = entry_dir / wbbin.DELETED_FILE
         if not deleted.is_file():
             res.errors.append(f"{rel}: missing {wbbin.DELETED_FILE}")
         else:
-            res.merge(validate_bin_file(deleted, f"{rel}/{wbbin.DELETED_FILE}"))
+            res.merge(check(deleted, f"{rel}/{wbbin.DELETED_FILE}"))
         if not (entry_dir / wbbin.MAIN_FILES[kind]).is_file():
             res.errors.append(f"{rel}: missing {wbbin.MAIN_FILES[kind]}")
     return res
@@ -427,9 +474,35 @@ def check_related_projects(paths: list[LearningPath], project_ids: set[str]) -> 
     return errors
 
 
-def validate_data_repo(repo_root: Path) -> ValidationResult:
+@dataclass
+class CheckedRepo:
+    """A whole-repo check together with the plain data of every project and learning path in it."""
+
+    result: ValidationResult
+    projects: list[dict[str, Any]] = field(default_factory=list)
+    learning: list[dict[str, Any]] = field(default_factory=list)
+
+
+def validate_data_repo(repo_root: Path, cache: CheckCache | None = None) -> ValidationResult:
     """Validate an entire workbench-data repository checkout."""
+    return check_data_repo(repo_root, cache).result
+
+
+def _check_project(path: Path, dir_id: str) -> tuple[ValidationResult, Any]:
+    res, proj, plain = validate_project_file(path, expected_dir_id=dir_id)
+    return res, (proj, plain)
+
+
+def _check_learning(path: Path, dir_id: str) -> tuple[ValidationResult, Any]:
+    res, lp, plain = validate_learning_file(path, expected_dir_id=dir_id, check_topics_dir=True)
+    return res, (lp, plain)
+
+
+def check_data_repo(repo_root: Path, cache: CheckCache | None = None) -> CheckedRepo:
+    """Validate a checkout and return its data; with a cache, unchanged files are not read again."""
     res = ValidationResult()
+    checked = CheckedRepo(res)
+    cache = cache or CheckCache()
     wb_yaml = repo_root / "workbench.yaml"
     res.merge(validate_workbench_root_file(wb_yaml))
 
@@ -453,7 +526,7 @@ def validate_data_repo(repo_root: Path) -> ValidationResult:
                     "bin/ignored-repos.yaml) are permitted"
                 )
 
-    res.merge(validate_bin(repo_root))
+    res.merge(validate_bin(repo_root, cache))
 
     seen_ids: set[str] = set()
     valid_projects: list[Project] = []
@@ -470,8 +543,14 @@ def validate_data_repo(repo_root: Path) -> ValidationResult:
                 res.errors.append(f"Missing project.yaml in {proj_dir}")
                 continue
             project_dir_ids.add(proj_dir.name)
-            p_res, proj, _ = validate_project_file(proj_file, expected_dir_id=proj_dir.name)
+            p_res, (proj, plain) = cache.check(
+                f"projects/{proj_dir.name}",
+                [proj_file],
+                lambda f=proj_file, d=proj_dir.name: _check_project(f, d),
+            )
             res.merge(p_res)
+            if isinstance(plain, dict):
+                checked.projects.append(plain)
             if proj:
                 if proj.id in seen_ids:
                     res.errors.append(f"Duplicate item id across repository: '{proj.id}'")
@@ -489,10 +568,15 @@ def validate_data_repo(repo_root: Path) -> ValidationResult:
             if not lp_file.exists():
                 res.errors.append(f"Missing path.yaml in {lp_dir}")
                 continue
-            l_res, lp, _ = validate_learning_file(
-                lp_file, expected_dir_id=lp_dir.name, check_topics_dir=True
+            notes = sorted(p for p in (lp_dir / "topics").glob("*") if p.is_file())
+            l_res, (lp, plain) = cache.check(
+                f"learning/{lp_dir.name}",
+                [lp_file, *notes],
+                lambda f=lp_file, d=lp_dir.name: _check_learning(f, d),
             )
             res.merge(l_res)
+            if isinstance(plain, dict):
+                checked.learning.append(plain)
             if lp:
                 if lp.id in seen_ids:
                     res.errors.append(f"Duplicate item id across repository: '{lp.id}'")
@@ -500,4 +584,5 @@ def validate_data_repo(repo_root: Path) -> ValidationResult:
                 valid_paths.append(lp)
 
     res.errors.extend(check_related_projects(valid_paths, project_dir_ids))
-    return res
+    cache.forget_missing()
+    return checked

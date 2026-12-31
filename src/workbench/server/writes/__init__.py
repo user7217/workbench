@@ -1,13 +1,15 @@
 """Dashboard write path on the server: status edits committed to the data repo.
 
 Every edit goes through `_commit_edit` (in `_transaction`), which holds the repo lock for
-the whole operation, edits one YAML file in a fresh worktree cut from origin/<branch>,
-validates it (structure, privacy, semantic diff against origin), commits, and pushes with
-up to three fetch/rebase/validate/push attempts before resyncing. The Today's Work list
+the whole operation, edits one YAML file in a fresh worktree cut from the current data,
+validates it (structure, privacy, semantic diff against what was there) and commits. With local
+saves the commit is the save, and the background exchange with GitHub (`sync`) sends it on;
+otherwise it is pushed first, with up to three fetch/rebase/validate/push attempts. The Today's Work list
 (`set_today`) and its on/off switch (`set_today_enabled`) run the same worktree transaction
 (`_run_transaction`) on today.yaml, without the semantic diff: entries leaving that list is normal.
 The bin writes (`bin`) move whole project or learning path folders through the same transaction.
-`changes` saves several edits of one card in one commit, and `cards` creates a card.
+`changes` saves several edits of one card in one commit, `cards` creates a card, `discovery`
+registers repositories found on GitHub and `clashes` settles edits that could not both be kept.
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ from workbench.server.writes.bin import (
 )
 from workbench.server.writes.cards import create_card
 from workbench.server.writes.changes import card_version, save_changes
+from workbench.server.writes.clashes import settle_clash
+from workbench.server.writes.discovery import save_discovered_repos
 from workbench.server.writes.fields import (
     update_learning_fields,
     update_learning_item_fields,
@@ -55,6 +59,8 @@ from workbench.server.writes.suggestions import (
 from workbench.server.writes.today import set_today, set_today_enabled
 
 __all__ = [
+    "save_discovered_repos",
+    "settle_clash",
     "WriteError",
     "WriteKind",
     "add_learning_item",

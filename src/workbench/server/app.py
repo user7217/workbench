@@ -35,9 +35,11 @@ from workbench.server.writes import (
     purge_bin_entry,
     purge_expired_bin,
     restore_bin_entry,
+    save_discovered_repos,
     set_project_parent,
     set_today,
     set_today_enabled,
+    settle_clash,
     update_learning_fields,
     update_learning_item_fields,
     update_learning_item_status,
@@ -51,6 +53,12 @@ from workbench.server.writes import (
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+# Seconds between checks of GitHub: a save that waits for GitHub anyway needs no quick ones
+DEFAULT_POLL_SECONDS = 600.0
+DEFAULT_LOCAL_POLL_SECONDS = 60.0
+# How long to wait after a failed exchange with GitHub; doubled every time, up to the maximum
+RETRY_SECONDS = 15.0
+MAX_RETRY_SECONDS = 300.0
 # The built UI in a source checkout (editable installs and the demo)
 DEFAULT_WEB_DIST = REPO_ROOT / "web" / "dist"
 # The built UI shipped inside an installed wheel (see packaging/hatch_build.py)
@@ -82,6 +90,16 @@ def _bin_retention_days() -> int:
         logger.warning("WORKBENCH_BIN_RETENTION_DAYS=%r is not a number; using 30", raw)
         return 30
     return days if days >= 0 else 30
+
+
+def _local_saves() -> bool:
+    """WORKBENCH_LOCAL_SAVES: save on this server first, and to GitHub in the background."""
+    return os.environ.get("WORKBENCH_LOCAL_SAVES", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _poll_seconds(local_saves: bool) -> float:
+    default = DEFAULT_LOCAL_POLL_SECONDS if local_saves else DEFAULT_POLL_SECONDS
+    return float(os.environ.get("WORKBENCH_POLL_SECONDS", "").strip() or default)
 
 
 async def _read_status_body(request: Request) -> Any:
@@ -164,13 +182,10 @@ def create_app(
             github_api_base=gh_base,
             bin_retention_days=_bin_retention_days(),
             updater_health=updater_health,
+            local_saves=_local_saves(),
         )
 
-    interval = (
-        poll_seconds
-        if poll_seconds is not None
-        else float(os.environ.get("WORKBENCH_POLL_SECONDS", "600"))
-    )
+    interval = poll_seconds if poll_seconds is not None else _poll_seconds(state.local_saves)
     dist_dir = web_dist if web_dist is not None else _default_web_dist()
     # The restricted agent API on a Unix socket, only when WORKBENCH_AGENT_SOCKET is set
     agent_socket = agent_socket_settings_from_env()
@@ -179,23 +194,32 @@ def create_app(
     async def lifespan(app_instance: FastAPI):
         # On startup, load snapshot.json if present, then sync immediately
         state.load_snapshot_from_disk()
-        if state.remote_url:
-            await asyncio.to_thread(state.sync_once)
-
+        run_loop = enable_background_loop and (interval > 0 or state.local_saves)
         stop_event = asyncio.Event()
+        # Set when there is something to send to GitHub now, or when stopping
+        wake = asyncio.Event()
+        if state.remote_url:
+            if state.local_saves and await asyncio.to_thread(state.load_local_copy) and run_loop:
+                # The server has its own copy, so it need not wait for GitHub to start
+                wake.set()
+            else:
+                if not state.local_saves and state.has_unsent_saves():
+                    logger.warning("Sending saves made before local saves were turned off")
+                    if not await asyncio.to_thread(state.exchange):
+                        logger.error("Could not send them: %s", state.backup.error)
+                await asyncio.to_thread(state.sync_once)
+
         bg_task: asyncio.Task | None = None
 
-        def _run_discovery_locked() -> None:
-            with state._repo_lock:
-                run_github_discovery(
-                    state.repo_dir,
-                    state.github_owners,
-                    state.github_read_token,
-                    state.branch,
-                    state.github_api_base,
-                    state.work_root,
-                    state.env,
-                )
+        def _run_discovery() -> None:
+            run_github_discovery(
+                state.repo_dir,
+                state.github_owners,
+                state.github_read_token,
+                state.branch,
+                state.github_api_base,
+                register=lambda found: save_discovered_repos(state, found),
+            )
 
         def _purge_expired_quietly() -> None:
             # Bin entries past purge_at are deleted for good; a failure waits for the next poll
@@ -209,23 +233,28 @@ def create_app(
 
         async def _poll_loop() -> None:
             last_gh_discovery = 0.0
+            failed = 0
             loop = asyncio.get_running_loop()
             while not stop_event.is_set():
-                try:
-                    await asyncio.wait_for(stop_event.wait(), timeout=interval)
+                pause: float | None = interval if interval > 0 else None
+                if failed and state.local_saves:
+                    pause = min(RETRY_SECONDS * 2 ** (failed - 1), MAX_RETRY_SECONDS)
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(wake.wait(), timeout=pause)
+                wake.clear()
+                if stop_event.is_set():
                     break
-                except TimeoutError:
-                    pass
                 if not state.remote_url:
                     continue
                 # One failed iteration must never end the loop, or the server silently stops syncing.
                 try:
-                    await asyncio.to_thread(state.sync_once)
+                    ok = await asyncio.to_thread(state.sync_once)
+                    failed = 0 if ok else min(failed + 1, 10)
                     await asyncio.to_thread(_purge_expired_quietly)
                     now = loop.time()
                     if state.github_owners and (now - last_gh_discovery) >= 86400:
                         last_gh_discovery = now
-                        await asyncio.to_thread(_run_discovery_locked)
+                        await asyncio.to_thread(_run_discovery)
                         await asyncio.to_thread(state.sync_once)
                 except Exception:
                     logger.exception("Workbench poll iteration failed; will retry next interval")
@@ -236,12 +265,16 @@ def create_app(
             agent_server = AgentSocketServer(create_agent_app(state), agent_socket)
             await agent_server.start()
 
-        if enable_background_loop and interval > 0:
+        if run_loop:
+            loop = asyncio.get_running_loop()
+            # Saves run in worker threads
+            state.on_saved = lambda: loop.call_soon_threadsafe(wake.set)
             bg_task = asyncio.create_task(_poll_loop())
 
         try:
             yield
         finally:
+            state.on_saved = None
             stop_event.set()
             if bg_task:
                 bg_task.cancel()
@@ -384,6 +417,11 @@ def create_app(
     @app.post("/api/bin/{kind}/{entry}/purge")
     async def post_bin_purge(kind: str, entry: str, request: Request) -> JSONResponse:
         return await _run_body_write(request, state, purge_bin_entry, kind, entry)
+
+    # An edit made here and another one made elsewhere could not both be kept: pick one
+    @app.post("/api/clashes/{clash_id}")
+    async def post_clash(clash_id: str, request: Request) -> JSONResponse:
+        return await _run_body_write(request, state, settle_clash, clash_id)
 
     # Today's Work: replaces the stored list of chosen roots (today.yaml); 403 while turned off
     @app.post("/api/today")

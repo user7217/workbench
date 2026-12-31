@@ -9,6 +9,7 @@ Created by `workbench setup`; `workbench ai` changes the AI settings in it. Ever
 ```toml
 data_repo_url = "git@github.com:<github-user>/workbench-data.git"
 branch = "main"
+server_url = ""                     # The server, told after each push, e.g. "http://<server-name>:8420"
 github_owners = ["<github-user>"]
 user_emails = ["<github-user>@users.noreply.github.com"]
 scan_roots = ["~/Documents", "~/code", "~/projects"]
@@ -56,8 +57,9 @@ Read by `create_app()` in [`src/workbench/server/app.py`](../src/workbench/serve
 | :--- | :--- | :--- |
 | `WORKBENCH_DATA_REMOTE` | none (required in Docker); `workbench serve` uses `data_repo_url` from `config.toml` | Git URL or path of the `workbench-data` repository. |
 | `WORKBENCH_BRANCH` | `main` (`workbench serve`: `branch` from `config.toml`) | Branch tracked by the server in `workbench-data`. |
-| `WORKBENCH_STATE_DIR` | `/tmp/workbench-server-state`; `/data` in Docker; `~/.workbench/server` with `workbench serve` | Where the server keeps its own Git clone (`repo/`) and cached `snapshot.json`. |
-| `WORKBENCH_POLL_SECONDS` | `600` | Seconds between background `git fetch` + validation polls. |
+| `WORKBENCH_STATE_DIR` | `/tmp/workbench-server-state`; `/data` in Docker; `~/.workbench/server` with `workbench serve` | Where the server keeps its own Git clone (`repo/`), the cached `snapshot.json` and, with local saves, `clashes.json`. With local saves this folder holds changes that GitHub may not have yet, so it has to survive a restart. |
+| `WORKBENCH_LOCAL_SAVES` | off; `1` in `docker-compose.yml` | Save to the server's own clone first and exchange commits with GitHub in the background ([Local saves](architecture.md#local-saves)). Off, every save is pushed to GitHub before it counts. |
+| `WORKBENCH_POLL_SECONDS` | `60` with local saves, else `600` | Seconds between background checks of GitHub. `0` turns them off. |
 | `WORKBENCH_GITHUB_OWNERS` | `""` | Comma-separated GitHub owners for daily server-side discovery (off when empty). |
 | `WORKBENCH_GITHUB_READ_TOKEN` | `""` | Optional fine-grained read-only token. With it, discovery lists the token owner's private repos too; without it, public repos only. |
 | `WORKBENCH_GITHUB_API_BASE` | `https://api.github.com` | GitHub API base URL (for GitHub Enterprise or tests). |

@@ -64,6 +64,53 @@
   gap: 4px;
 }
 
+.footer-banner-button {
+  margin-left: 8px;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.clash-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  color: var(--text-primary);
+}
+
+.clash-row {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.clash-values {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 10px;
+  margin: 4px 0;
+}
+
+.clash-values dt {
+  color: var(--text-muted);
+}
+
+.clash-values dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.clash-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.clash-actions button {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
 .toast-error {
   position: fixed;
   bottom: 44px;

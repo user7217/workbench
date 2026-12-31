@@ -1,4 +1,4 @@
-"""Shared write transaction: edit one YAML file in a fresh worktree, validate, commit, push."""
+"""Shared write transaction: edit one YAML file in a fresh worktree, validate, commit, save."""
 
 from __future__ import annotations
 
@@ -16,13 +16,14 @@ from workbench.gitops import (
     create_worktree,
     fetch_origin,
     push_head_to_branch,
+    read_ref,
     rebase_onto,
     remove_worktree,
     show_file_at_ref,
 )
 from workbench.models import LearningItemStatus, PhaseStatus, ProjectStatus
 from workbench.semantic import check_semantic_diff
-from workbench.server.sync import ServerState
+from workbench.server.sync import InvalidDataError, ServerState
 from workbench.validate import validate_data_repo, validate_learning_file, validate_project_file
 from workbench.yamlio import (
     dump_yaml_roundtrip,
@@ -88,8 +89,8 @@ def _check_against_origin(
     allow_removals: bool = False,
     allow_text_removal: bool = False,
 ) -> None:
-    """Semantic diff vs origin. allow_text_removal skips only the mass-deletion guard: ids stay protected."""
-    old_text = show_file_at_ref(state.repo_dir, f"origin/{state.branch}", rel_path, env=state.env)
+    """Semantic diff vs the current data. allow_text_removal skips only the mass-deletion guard: ids stay protected."""
+    old_text = show_file_at_ref(state.repo_dir, state.data_ref, rel_path, env=state.env)
     old_plain = to_plain_python(load_yaml_str_roundtrip(old_text)) if old_text else None
     old_dict = old_plain if isinstance(old_plain, dict) else None
     sres = check_semantic_diff(
@@ -106,12 +107,12 @@ def _check_against_origin(
 
 def _push_with_retries(state: ServerState, wt_dir: Path) -> None:
     """Fetch, rebase onto origin, validate the whole repo, and push; retry on push races."""
-    target_ref = f"origin/{state.branch}"
+    target_ref = state.remote_ref
     for _attempt in range(_MAX_PUSH_ATTEMPTS):
         fetch_origin(state.repo_dir, branch=state.branch, env=state.env)
         if not rebase_onto(wt_dir, target_ref=target_ref, env=state.env):
             raise WriteError("Rebase conflict while saving; reload and try again", status_code=409)
-        repo_res = validate_data_repo(wt_dir)
+        repo_res = validate_data_repo(wt_dir, state._checked)
         if not repo_res.ok:
             raise WriteError(
                 f"Repository validation failed after rebase: {'; '.join(repo_res.errors)}",
@@ -123,20 +124,26 @@ def _push_with_retries(state: ServerState, wt_dir: Path) -> None:
 
 
 def _run_transaction(state: ServerState, name: str, edit: WorktreeEdit) -> dict[str, Any]:
-    """Run `edit` in a fresh worktree cut from origin/<branch>, then commit, push and resync.
+    """Run `edit` in a fresh worktree cut from the current data, then commit and save.
 
     `edit` receives the worktree directory, changes and validates files in it, and returns
-    the commit subject; it raises WriteError to abandon the write. The repo lock is held
-    throughout and the worktree is always removed. Returns the snapshot after a forced resync.
+    the commit subject ("" when there is nothing to save); it raises WriteError to abandon the
+    write. The repo lock is held throughout and the worktree is always removed. The commit is
+    pushed to origin/<branch>, or with local saves becomes the server's own copy, which goes to
+    GitHub afterwards. Returns the new snapshot.
     """
+    if state.local_saves:
+        return _save_locally(state, name, edit)
     with state._repo_lock:
         state.ensure_repo_cloned()
         fetch_origin(state.repo_dir, branch=state.branch, env=state.env)
 
         wt_dir = state.work_root / f"write-{name}-{secrets.token_hex(4)}"
-        create_worktree(state.repo_dir, wt_dir, ref=f"origin/{state.branch}", env=state.env)
+        create_worktree(state.repo_dir, wt_dir, ref=state.remote_ref, env=state.env)
         try:
             message = edit(wt_dir)
+            if not message:
+                return state.get_snapshot_dict()
             commit_all(wt_dir, message, env=state.env)
             _push_with_retries(state, wt_dir)
         finally:
@@ -144,6 +151,34 @@ def _run_transaction(state: ServerState, name: str, edit: WorktreeEdit) -> dict[
 
         state.sync_once(force=True)
         return state.get_snapshot_dict()
+
+
+def _save_locally(state: ServerState, name: str, edit: WorktreeEdit) -> dict[str, Any]:
+    """The same with local saves: no network, and only the changed files are checked again."""
+    with state._repo_lock:
+        if not (state.repo_dir / ".git").exists() or not read_ref(
+            state.repo_dir, state.local_ref, state.env
+        ):
+            raise WriteError("The data has not been loaded from GitHub yet; try again", 503)
+        wt_dir = state.work_root / f"write-{name}-{secrets.token_hex(4)}"
+        create_worktree(state.repo_dir, wt_dir, ref=state.local_ref, env=state.env)
+        try:
+            message = edit(wt_dir)
+            if not message:
+                return state.get_snapshot_dict()
+            commit = commit_all(wt_dir, message, env=state.env)
+            try:
+                snapshot = state.read_checkout(wt_dir, commit)
+            except InvalidDataError as exc:
+                raise WriteError(f"Repository validation failed: {exc}", 422) from None
+            state.set_local_ref(commit)
+            state.publish(snapshot)
+        finally:
+            remove_worktree(state.repo_dir, wt_dir, env=state.env)
+        state.count_pending()
+    if state.on_saved is not None:
+        state.on_saved()
+    return state.get_snapshot_dict()
 
 
 def _commit_edit(
@@ -157,14 +192,14 @@ def _commit_edit(
     allow_text_removal: bool = False,
     check_repo: RepoCheck | None = None,
 ) -> dict[str, Any]:
-    """Apply `mutate` to one project/learning YAML file and push it to origin/<branch>.
+    """Apply `mutate` to one project/learning YAML file and save it.
 
     `mutate` receives the round-trip YAML document and edits it in place; it raises
     WriteError (e.g. 404) when the target item does not exist. `check_repo` runs on the
     worktree after the edit for cross-file checks. `commit_message` may be a callable
     evaluated after `mutate` (for ids chosen during the edit). allow_removals lets ids
     disappear (delete only); allow_text_removal only lifts the mass-deletion guard.
-    Returns the snapshot after a forced resync.
+    Returns the new snapshot.
     """
     rel_path = _entity_rel_path(kind, entity_id)
     label = "Project" if kind == "project" else "Learning path"

@@ -64,7 +64,7 @@ def _require_current(
     changed = batch.changes_between(kind, read, to_plain_python(doc))
     if not changed:
         return
-    current = card_version(state, f"origin/{state.branch}", kind, card_id)
+    current = card_version(state, state.data_ref, kind, card_id)
     more = len(changed) - _MAX_LISTED
     listed = "; ".join(changed[:_MAX_LISTED]) + (f"; and {more} more" if more > 0 else "")
     raise WriteError(

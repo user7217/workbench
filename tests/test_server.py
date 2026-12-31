@@ -23,7 +23,7 @@ from workbench.gitops import (
 from workbench.server import sync as sync_module
 from workbench.server.app import create_app
 from workbench.server.sync import ServerState
-from workbench.validate import ValidationResult
+from workbench.validate import CheckedRepo, ValidationResult
 from workbench.yamlio import dump_yaml_roundtrip, load_yaml_roundtrip
 
 
@@ -244,7 +244,7 @@ def test_concurrent_syncs_are_serialized(tmp_path: Path, monkeypatch: pytest.Mon
     max_active = 0
     counter_lock = threading.Lock()
 
-    def slow_validate(repo_root: Path) -> ValidationResult:
+    def slow_check(repo_root: Path, cache: object) -> CheckedRepo:
         nonlocal active, max_active
         with counter_lock:
             active += 1
@@ -252,9 +252,9 @@ def test_concurrent_syncs_are_serialized(tmp_path: Path, monkeypatch: pytest.Mon
         time.sleep(0.3)
         with counter_lock:
             active -= 1
-        return ValidationResult()
+        return CheckedRepo(ValidationResult())
 
-    monkeypatch.setattr(sync_module, "validate_data_repo", slow_validate)
+    monkeypatch.setattr(sync_module, "check_data_repo", slow_check)
 
     results: list[object] = []
 

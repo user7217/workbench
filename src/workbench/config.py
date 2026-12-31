@@ -20,6 +20,9 @@ DEFAULT_REVIEWER_COMMAND = DEFAULT_UPDATER_COMMAND
 class WorkbenchLocalConfig:
     data_repo_url: str = ""
     branch: str = "main"
+    # The Workbench server, told right after every push so it shows the change at once
+    # (e.g. "http://workbench.example:8420"); empty: it finds out by itself
+    server_url: str = ""
     scan_roots: list[str] = field(default_factory=lambda: ["~/Documents", "~/code", "~/projects"])
     github_owners: list[str] = field(default_factory=list)
     user_emails: list[str] = field(default_factory=list)
@@ -52,6 +55,7 @@ class WorkbenchLocalConfig:
         lines = [
             f"data_repo_url = {_fmt_str(self.data_repo_url)}",
             f"branch = {_fmt_str(self.branch)}",
+            f"server_url = {_fmt_str(self.server_url)}",
             f"scan_roots = {_fmt_list(self.scan_roots)}",
             f"github_owners = {_fmt_list(self.github_owners)}",
             f"user_emails = {_fmt_list(self.user_emails)}",
@@ -110,6 +114,7 @@ def load_local_config(
     return WorkbenchLocalConfig(
         data_repo_url=str(data.get("data_repo_url", "")),
         branch=str(data.get("branch", "main")),
+        server_url=str(data.get("server_url", "")),
         scan_roots=list(data.get("scan_roots", ["~/Documents", "~/code", "~/projects"])),
         github_owners=list(data.get("github_owners", [])),
         user_emails=list(data.get("user_emails", [])),
