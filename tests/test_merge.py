@@ -322,6 +322,20 @@ def test_two_links_to_one_address_are_two_links() -> None:
     assert [x["label"] for x in s.card["links"]] == ["Guide", "Second"]
 
 
+@pytest.mark.parametrize("deleted_here", [True, False])
+def test_deleting_one_of_two_links_to_an_address_keeps_an_edit_of_the_other(
+    deleted_here: bool,
+) -> None:
+    s = _with_entries()
+    for doc in (s.base, s.here, s.there):
+        doc["links"].append({"label": "Second", "url": "https://example.com/a"})
+    deleting, editing = (s.here, s.there) if deleted_here else (s.there, s.here)
+    del deleting["links"][0]
+    editing["links"][1]["label"] = "Edited"
+    assert s.merge() == []
+    assert [x["label"] for x in s.card["links"]] == ["Edited"]
+
+
 # -- random edits ---------------------------------------------------------------------------------
 
 

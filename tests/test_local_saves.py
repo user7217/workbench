@@ -25,6 +25,7 @@ from workbench.gitops import (
     push_head_to_branch,
     run_git,
 )
+from workbench.merge import Clash
 from workbench.server.app import create_app
 from workbench.server.sync import ServerState
 from workbench.server.writes import (
@@ -501,7 +502,10 @@ def test_a_lost_clash_file_is_not_an_error(world: World) -> None:
 
 
 def test_a_damaged_clash_does_not_stop_sending(world: World) -> None:
-    world.state.clashes_path.write_text(json.dumps([{}, {"id": "x"}, 3]))
+    good = Clash("value", "projects/alpha/project.yaml", None, "name", "a", "b").to_dict()
+    wrong = [{"id": []}, {"item": 3}, {"kind": "x"}, {"path": None}, {"field": "place"}]
+    damaged = [{}, {"id": "x"}, 3, *({**good, **w} for w in wrong)]
+    world.state.clashes_path.write_text(json.dumps(damaged))
     clash = _clash(world)
     assert [c["id"] for c in world.state.read_clashes()] == [clash["id"]]
     assert world.in_step()

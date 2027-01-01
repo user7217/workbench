@@ -126,16 +126,39 @@ def _entry_key(field: str, entry: Any) -> str:
     return json.dumps(plain, sort_keys=True, default=str)
 
 
-def _by_entry_key(field: str, entries: Any) -> list[tuple[tuple[str, int], Any]]:
+def _by_entry_key(field: str, entries: Any, base: Any = None) -> list[tuple[tuple[str, int], Any]]:
     """Entries with their key; the number tells apart entries with the same key, such as two links
-    to one address."""
-    seen: dict[str, int] = {}
-    out = []
-    for entry in entries or []:
-        key = _entry_key(field, entry)
-        seen[key] = seen.get(key, 0) + 1
-        out.append(((key, seen[key]), entry))
-    return out
+    to one address. An entry gets the number of the one in `base` it is a version of: the one
+    equal to it, or else the one with the most fields in common."""
+    numbered: dict[str, list[tuple[int, Any]]] = {}
+    for entry in base or []:
+        same = numbered.setdefault(_entry_key(field, entry), [])
+        same.append((len(same) + 1, _plain(entry)))
+    last = {key: len(same) for key, same in numbered.items()}
+
+    rows = [(_entry_key(field, entry), _plain(entry), entry) for entry in entries or []]
+    numbers: dict[int, int] = {}
+    for i, (key, plain, _) in enumerate(rows):
+        match = next((s for s in numbered.get(key, []) if s[1] == plain), None)
+        if match:
+            numbered[key].remove(match)
+            numbers[i] = match[0]
+    for i, (key, plain, _) in enumerate(rows):
+        if i in numbers:
+            continue
+        if left := numbered.get(key):
+            match = max(left, key=lambda s: _fields_in_common(s[1], plain))
+            left.remove(match)
+            numbers[i] = match[0]
+        else:
+            last[key] = numbers[i] = last.get(key, 0) + 1
+    return [((key, numbers[i]), entry) for i, (key, _, entry) in enumerate(rows)]
+
+
+def _fields_in_common(one: Any, other: Any) -> int:
+    if not (isinstance(one, dict) and isinstance(other, dict)):
+        return 0
+    return sum(k in other and other[k] == v for k, v in one.items())
 
 
 def replace_entry(entries: Any, field: str, old: Any, new: Any) -> bool:
@@ -197,10 +220,10 @@ class _CardMerge:
     ) -> CommentedSeq:
         """Entries added on either side, without those removed on either side."""
         was = dict(_by_entry_key(field, base))
-        theirs = dict(_by_entry_key(field, there))
+        theirs = dict(_by_entry_key(field, there, base))
         out = CommentedSeq()
         mine = set()
-        for key, entry in _by_entry_key(field, node.get(field)):
+        for key, entry in _by_entry_key(field, node.get(field), base):
             mine.add(key)
             untouched = key in was and _plain(entry) == _plain(was[key])
             if untouched and key not in theirs:
