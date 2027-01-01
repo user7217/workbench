@@ -108,43 +108,74 @@ def cmd_auto_update(
     if (job is None) == (transcript is None):
         _fail("give either --job or --transcript.")
     if job is not None:
-        try:
-            job_data = json.loads(job.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            _fail(f"cannot read job file: {exc}")
+        if updater.read_job(job) is None:
+            _fail("cannot read job file.")
         time.sleep(JOB_START_DELAY_SECONDS)
-    else:
-        cwd = Path.cwd()
-        top = get_repo_toplevel(cwd) or cwd
-        job_data = {
-            "payload": {"transcript_path": str(transcript.resolve())},
-            "repo_top": str(top),
-            "focus": get_repo_focus(cwd)[1],
-            "previous_commit": None,
-        }
-
-    project_id = "-"
-    try:
-        with updater_lock():
-            project_id, result = _run_auto_update(job_data, dry_run)
-    except typer.Exit:
-        result = "failed (see the error above)"
-    except updater.UpdaterError as exc:
-        result = f"failed: {exc}"
-    except Exception as exc:  # a background job must log, never crash silently
-        result = f"failed: {type(exc).__name__}: {exc}"
-    finally:
-        if job is not None:
-            job.unlink(missing_ok=True)
-    line = f"{datetime.datetime.now().isoformat(timespec='seconds')} {project_id} {result}"
-    if job is not None:
+        result = _run_job(job, dry_run)
+        if result is None or dry_run:
+            return
         _record_health(result)
-        log = updater.log_path()
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open("a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-    else:
-        typer.echo(f"Workbench: {result}")
+        if not result.startswith(("failed", "skipped")):
+            _retry_waiting_jobs()
+        return
+
+    cwd = Path.cwd()
+    top = get_repo_toplevel(cwd) or cwd
+    job_data = {
+        "payload": {"transcript_path": str(transcript.resolve())},
+        "repo_top": str(top),
+        "focus": get_repo_focus(cwd)[1],
+        "previous_commit": None,
+    }
+    with updater_lock():
+        _, result = _attempt(job_data, dry_run)
+    typer.echo(f"Workbench: {result}")
+
+
+def _attempt(job_data: dict, dry_run: bool = False, late: bool = False) -> tuple[str, str]:
+    """(project id, result) of one try; a failure is a result, because the job must be logged."""
+    try:
+        return _run_auto_update(job_data, dry_run, late)
+    except typer.Exit:
+        return "-", "failed (see the error above)"
+    except updater.UpdaterError as exc:
+        return "-", f"failed: {exc}"
+    except Exception as exc:  # a background job must log, never crash silently
+        return "-", f"failed: {type(exc).__name__}: {exc}"
+
+
+def _run_job(job: Path, dry_run: bool = False, late: bool = False) -> str | None:
+    """Run one job file, log the result and keep the job if it failed.
+
+    None when another process finished the job while this one waited for the lock.
+    """
+    with updater_lock():
+        job_data = updater.read_job(job)
+        if job_data is None:
+            return None
+        project_id, result = _attempt(job_data, dry_run, late)
+        kept = dry_run or updater.finish_job(job, job_data, result, time.time())
+    note = " [late]" if late else ""
+    if not kept:
+        note += " [given up]"
+    line = f"{datetime.datetime.now().isoformat(timespec='seconds')} {project_id} {result}{note}"
+    log = updater.log_path()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(line + "\n")
+    return result
+
+
+def _retry_waiting_jobs() -> None:
+    """Record messages whose update failed earlier, now that one has worked.
+
+    Stops at the first failure: the login or the network may be gone again.
+    """
+    for job in updater.waiting_jobs(updater.jobs_dir(), time.time()):
+        result = _run_job(job, late=True)
+        if result is not None and result.startswith("failed"):
+            _record_health(result)
+            return
 
 
 def _record_health(result: str) -> None:
@@ -167,12 +198,23 @@ class updater_lock:
             import fcntl
 
             fcntl.flock(self._fh, fcntl.LOCK_EX)
-        except ImportError:  # Windows outside WSL: no flock, run unlocked
-            pass
+        except ImportError:  # Windows outside WSL
+            _lock_on_windows(self._fh)
         return self
 
     def __exit__(self, *exc: object) -> None:
         self._fh.close()
+
+
+def _lock_on_windows(fh: Any) -> None:
+    import msvcrt
+
+    while True:
+        try:
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)  # type: ignore[attr-defined]
+            return
+        except OSError:  # gives up after 10 seconds, but an update can take minutes
+            time.sleep(0.5)
 
 
 def _job_project(repo_top: Path, focus: str | None) -> str | None:
@@ -193,8 +235,28 @@ def _job_project(repo_top: Path, focus: str | None) -> str | None:
     return matched.id if matched else None
 
 
-def _repo_changes(repo_top: Path, previous_commit: str | None) -> str:
-    """git diff --stat against HEAD, untracked files, and commits made since the last message."""
+def _repo_changes(
+    repo_top: Path, previous_commit: str | None, head: str = "HEAD", late: bool = False
+) -> str:
+    """git diff --stat against HEAD, untracked files, and commits made since the last message.
+
+    For a late message only the commits: the files have changed since.
+    """
+    parts: list[str] = []
+    if not late:
+        parts += _uncommitted_changes(repo_top)
+    if previous_commit:
+        log = run_git(
+            ["log", "--oneline", "-n", "10", f"{previous_commit}..{head}"],
+            cwd=repo_top,
+            check=False,
+        ).stdout.strip()
+        if log:
+            parts.append("New commits:\n" + log)
+    return "\n\n".join(parts)
+
+
+def _uncommitted_changes(repo_top: Path) -> list[str]:
     parts: list[str] = []
     stat = run_git(["diff", "--stat", "HEAD"], cwd=repo_top, check=False).stdout.strip()
     if stat:
@@ -204,13 +266,7 @@ def _repo_changes(repo_top: Path, previous_commit: str | None) -> str:
     ).stdout.split()
     if untracked:
         parts.append("New files:\n" + "\n".join(untracked[:20]))
-    if previous_commit:
-        log = run_git(
-            ["log", "--oneline", "-n", "10", f"{previous_commit}..HEAD"], cwd=repo_top, check=False
-        ).stdout.strip()
-        if log:
-            parts.append("New commits:\n" + log)
-    return "\n\n".join(parts)
+    return parts
 
 
 def _ask_agent(command: str, prompt: str, doc: Any, picks: choices.Choices) -> updater.Plan:
@@ -226,8 +282,11 @@ def _ask_agent(command: str, prompt: str, doc: Any, picks: choices.Choices) -> u
         return plan  # its valid operations still apply
 
 
-def _run_auto_update(job_data: dict, dry_run: bool) -> tuple[str, str]:
-    """(project id, one-line result) for one job; raises UpdaterError / typer.Exit on failure."""
+def _run_auto_update(job_data: dict, dry_run: bool, late: bool = False) -> tuple[str, str]:
+    """(project id, one-line result) for one job; raises UpdaterError / typer.Exit on failure.
+
+    `late`: newer messages may have been recorded already, so this one must not undo them.
+    """
     cfg = load_local_config()
     payload = job_data.get("payload") or {}
     repo_top = Path(job_data.get("repo_top") or Path.cwd())
@@ -245,14 +304,20 @@ def _run_auto_update(job_data: dict, dry_run: bool) -> tuple[str, str]:
         if is_ai_excluded(cfg, project_id, doc.get("repos") or []):
             return project_id, "skipped: this repo is kept away from the AI"
         previous_commit = job_data.get("previous_commit")
+        head = job_data.get("head") or "HEAD"
         named, unnamed = code_links.split_named(
-            code_links.new_commits(repo_top, previous_commit, job_data.get("head") or "HEAD"),
+            code_links.new_commits(repo_top, previous_commit, head),
             edits.collect_item_ids(doc),
         )
         plain = to_plain_python(doc)
         picks = choices.choices_for(plain, project_id, unnamed)
         prompt = choices.build_prompt(
-            plain, picks, exchange, _repo_changes(repo_top, previous_commit), focus
+            plain,
+            picks,
+            exchange,
+            _repo_changes(repo_top, previous_commit, head, late),
+            focus,
+            late,
         )
         if dry_run:
             typer.echo(f"--- prompt ({len(prompt)} chars) ---\n{prompt}")
@@ -284,6 +349,6 @@ def _run_auto_update(job_data: dict, dry_run: bool) -> tuple[str, str]:
         if wt_dir.exists():
             remove_worktree(data_dir, wt_dir)
     touched = list(dict.fromkeys(applied.touched))
-    if len(touched) == 1:
+    if len(touched) == 1 and not late:
         set_repo_focus(repo_top, f"{project_id}/{touched[0]}")
     return project_id, f"{message} ({(sha or '')[:8]}){skipped}"

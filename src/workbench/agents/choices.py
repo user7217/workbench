@@ -28,6 +28,7 @@ from workbench.agents.updater import (
     cut,
 )
 from workbench.graph import Node, WorkGraph, build_graph
+from workbench.privacy import redact_text
 
 # Best keyword matches given in full, finished or not; every open item is given in full as well
 MAX_MATCHES = 12
@@ -79,11 +80,17 @@ Repo changes:
 Previous assistant reply (context only, may be cut):
 {previous_reply}
 
-User message:
+{late}User message:
 {user}
 
 Assistant reply:
 {reply}
+"""
+
+LATE_NOTE = """\
+This message is older than the newest updates: recording it failed the first time. The items above
+may already be further along. Only record what is still missing, and never move an item back.
+
 """
 
 COMMITS_HELP = """\
@@ -143,14 +150,27 @@ def _letter(index: int) -> str:
 
 
 def build_prompt(
-    doc: Any, choices: Choices, exchange: Exchange, repo_changes: str, focus: str | None
+    doc: Any,
+    choices: Choices,
+    exchange: Exchange,
+    repo_changes: str,
+    focus: str | None,
+    late: bool = False,
 ) -> str:
-    """The updater's prompt for one message; `doc` is the project as plain Python data."""
-    user = cut(exchange.user, USER_CHARS)
-    reply = cut(exchange.reply, REPLY_CHARS)
+    """The updater's prompt for one message; `doc` is the project as plain Python data.
+
+    Private details are taken out of everything that does not come from the card, before it is
+    cut, so that no half of a secret is left. `late` is for a message recorded after newer ones.
+    """
+    user = cut(redact_text(exchange.user), USER_CHARS)
+    reply = cut(redact_text(exchange.reply), REPLY_CHARS)
+    previous = cut(redact_text(exchange.previous_reply), PREVIOUS_REPLY_CHARS)
+    repo_changes = redact_text(repo_changes)
     focus_item = (focus or "").partition("/")[2] or None
     likely = _likely(choices, f"{user} {reply} {repo_changes}", focus_item)
-    listed = "\n".join(f"    {_letter(i)}: {c.subject}" for i, c in enumerate(choices.commits))
+    listed = "\n".join(
+        f"    {_letter(i)}: {redact_text(c.subject)}" for i, c in enumerate(choices.commits)
+    )
     suggested = [s["name"] for s in doc.get("suggestions") or [] if isinstance(s, dict)]
     description = " ".join(str(doc.get("description") or "").split())
     return PROMPT_TEMPLATE.format(
@@ -164,7 +184,8 @@ def build_prompt(
         suggested="; ".join(suggested) or "none",
         focus=focus_item if focus_item in choices.ids else "none",
         repo_changes=repo_changes.strip() or "(none)",
-        previous_reply=cut(exchange.previous_reply, PREVIOUS_REPLY_CHARS) or "(none)",
+        previous_reply=previous or "(none)",
+        late=LATE_NOTE if late else "",
         user=user,
         reply=reply or "(none)",
     )

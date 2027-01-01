@@ -474,7 +474,8 @@ def failure_notice(path: Path, now: float) -> str | None:
     times = "update" if count == 1 else f"{count} updates"
     return (
         f"Workbench: the last background {times} failed, so the dashboard is missing work "
-        f"(since {str(data.get('since', ''))[:10]}). {data.get('message', '')}"
+        f"(since {str(data.get('since', ''))[:10]}). {str(data.get('message', '')).rstrip('.')}. "
+        "Failed updates are tried again once one works."
     )
 
 
@@ -496,6 +497,55 @@ def workbench_command() -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable]
     return [sys.executable, "-m", "workbench"]
+
+
+# A failed job waits in the jobs folder and is tried again after the next update that works
+MAX_RETRIES = 3
+MAX_WAIT_SECONDS = 7 * 24 * 3600
+# A job that never reported back (the computer was shut down) counts as failed after this
+ABANDONED_SECONDS = 3600
+RETRIES_PER_RUN = 20
+
+
+def read_job(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def finish_job(path: Path, job: dict[str, Any], result: str, now: float) -> bool:
+    """Drop a job that is done, keep one that failed for later; False when it was given up."""
+    if not result.startswith("failed"):
+        path.unlink(missing_ok=True)
+        return True
+    # The first failure is not a retry: it mostly means that no update works right now
+    retries = job["retries"] + 1 if "retries" in job else 0
+    first = job.get("first_failed_at", now)
+    if retries >= MAX_RETRIES or now - first > MAX_WAIT_SECONDS:
+        path.unlink(missing_ok=True)
+        return False
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps({**job, "retries": retries, "first_failed_at": first}), encoding="utf-8"
+    )
+    tmp.replace(path)
+    return True
+
+
+def waiting_jobs(folder: Path, now: float) -> list[Path]:
+    """Jobs to try again: the least tried first, so one that never works holds up no other."""
+    found = []
+    for path in folder.glob("*.json"):
+        job = read_job(path)
+        try:
+            written = path.stat().st_mtime
+        except OSError:  # finished by another process meanwhile
+            continue
+        if job is not None and ("retries" in job or now - written > ABANDONED_SECONDS):
+            found.append((job.get("retries", 0), job.get("first_failed_at", written), path))
+    return [path for _, _, path in sorted(found)[:RETRIES_PER_RUN]]
 
 
 def launch_update_job(
