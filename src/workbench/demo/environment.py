@@ -115,7 +115,8 @@ def _fill_commit_placeholders(text: str, commits: RepoCommits) -> str:
 def _write_seed_files(seed_dir: Path, commits: RepoCommits) -> None:
     """Copy data/seed into seed_dir; project.yaml/path.yaml are filled in and round-tripped.
 
-    today.yaml gets the build date as its `day`, so the demo's Today's Work list is current.
+    today.yaml gets the build date as its `day`, so the demo's Today's Work list is current, and
+    suggestions get it as `added`, so they are not too old for the inbox.
     """
     for src in sorted(SEED_DIR.rglob("*")):
         if not src.is_file() or src.suffix not in (".yaml", ".md"):
@@ -124,6 +125,8 @@ def _write_seed_files(seed_dir: Path, commits: RepoCommits) -> None:
         text = src.read_text(encoding="utf-8")
         if src.name in ("project.yaml", "path.yaml"):
             data = load_yaml_str_roundtrip(_fill_commit_placeholders(text, commits))
+            for suggestion in data.get("suggestions") or []:
+                suggestion["added"] = datetime.date.today()
             dump_yaml_roundtrip(data, dest)
         elif src.name == TODAY_FILE:
             data = load_yaml_str_roundtrip(text)

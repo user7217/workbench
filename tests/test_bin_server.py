@@ -232,3 +232,30 @@ def test_retention_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     assert app_module._bin_retention_days() == 30
     monkeypatch.delenv("WORKBENCH_BIN_RETENTION_DAYS")
     assert app_module._bin_retention_days() == 30
+
+
+def test_old_suggestions_are_removed_in_the_background(bin_env, tmp_path: Path) -> None:
+    client, data, state = bin_env
+    rel = "projects/demo-robot-arm/project.yaml"
+
+    from workbench.server.writes import purge_expired_suggestions
+
+    # The demo's suggestions are new: no commit
+    head = _remote_head(data)
+    assert len(_remote_yaml(data, rel)["suggestions"]) == 3
+    assert purge_expired_suggestions(state) == 0
+    assert _remote_head(data) == head
+
+    def age_two(wt: Path) -> None:
+        path = wt / rel
+        path.write_text(re.sub(r"added: .*", "added: 2026-01-01", path.read_text(), count=2))
+
+    _edit_remote(data, tmp_path, age_two, "age two suggestions")
+    before = _remote_yaml(data, rel)
+    with TestClient(create_app(state=state, poll_seconds=0.05)):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not _remote_head(data).startswith("purge"):
+            time.sleep(0.1)
+    assert _remote_head(data) == "purge: 2 suggestions past 2 days"
+    after = _remote_yaml(data, rel)
+    assert after == {**before, "suggestions": before["suggestions"][2:]}

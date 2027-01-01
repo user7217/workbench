@@ -34,6 +34,7 @@ from workbench.server.writes import (
     move_project_item,
     purge_bin_entry,
     purge_expired_bin,
+    purge_expired_suggestions,
     restore_bin_entry,
     save_discovered_repos,
     set_project_parent,
@@ -224,14 +225,18 @@ def create_app(
             )
 
         def _purge_expired_quietly() -> None:
-            # Bin entries past purge_at are deleted for good; a failure waits for the next poll
-            try:
-                purged = purge_expired_bin(state)
-            except Exception as exc:
-                logger.warning("Could not purge expired bin entries: %s", exc)
-                return
-            if purged:
-                logger.info("Purged %d expired bin entries", purged)
+            # Old bin entries and inbox suggestions go for good; a failure waits for the next poll
+            for what, purge in (
+                ("bin entries", purge_expired_bin),
+                ("suggestions", purge_expired_suggestions),
+            ):
+                try:
+                    purged = purge(state)
+                except Exception as exc:
+                    logger.warning("Could not purge expired %s: %s", what, exc)
+                    continue
+                if purged:
+                    logger.info("Purged %d expired %s", purged, what)
 
         async def _poll_loop() -> None:
             last_gh_discovery = 0.0

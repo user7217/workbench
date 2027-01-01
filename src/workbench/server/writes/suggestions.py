@@ -1,11 +1,13 @@
-"""Suggestions inbox: file a suggestion, keep it (add to the tree) or dismiss it."""
+"""Suggestions inbox: file a suggestion, keep it (add to the tree), dismiss it or let it expire."""
 
 from __future__ import annotations
 
 import datetime
+from pathlib import Path
 from typing import Any
 
 from workbench import edits
+from workbench.commitmsg import build_message
 from workbench.edits import require_slug as _require_slug
 from workbench.server.sync import ServerState
 from workbench.server.writes._transaction import (
@@ -15,7 +17,9 @@ from workbench.server.writes._transaction import (
     _edit_message,
     _reject_unknown_keys,
     _require_body,
+    _run_transaction,
 )
+from workbench.yamlio import dump_yaml_roundtrip, load_yaml_roundtrip
 
 _ADD_SUGGESTION_KEYS: tuple[str, ...] = ("name", "summary", "under")
 
@@ -106,3 +110,38 @@ def dismiss_suggestion(
         mutate,
         _edit_message(f"dismiss suggestion {suggestion_id}", project_id),
     )
+
+
+def purge_expired_suggestions(state: ServerState, today: datetime.date | None = None) -> int:
+    """Remove suggestions that waited too long (run by the background sync loop), all in one commit.
+
+    Returns how many went. Does nothing (and touches no git) unless the snapshot lists one. The
+    projects keep their `updated` date, because nobody worked on them.
+    """
+    day = today or datetime.date.today()
+    projects = [
+        p["id"]
+        for p in state.get_snapshot_dict()["projects"]
+        if any(edits.suggestion_expired(s, day) for s in p.get("suggestions") or [])
+    ]
+    if not projects:
+        return 0
+    gone = 0
+
+    def edit(wt_dir: Path) -> str:
+        nonlocal gone
+        for project_id in projects:
+            path = wt_dir / "projects" / project_id / "project.yaml"
+            if not path.is_file():
+                continue
+            doc = load_yaml_roundtrip(path)
+            if removed := edits.remove_expired_suggestions(doc, day):
+                dump_yaml_roundtrip(doc, path)
+                gone += removed
+        if not gone:
+            return ""
+        noun = "suggestion" if gone == 1 else "suggestions"
+        return build_message("purge", f"{gone} {noun} past {edits.SUGGESTION_DAYS} days")
+
+    _run_transaction(state, "purge-suggestions", edit)
+    return gone

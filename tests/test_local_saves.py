@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 import shutil
 import threading
@@ -29,8 +30,10 @@ from workbench.merge import Clash
 from workbench.server.app import create_app
 from workbench.server.sync import ServerState
 from workbench.server.writes import (
+    add_suggestion,
     delete_project,
     delete_project_item,
+    purge_expired_suggestions,
     save_discovered_repos,
     set_today,
     settle_clash,
@@ -520,3 +523,14 @@ def test_the_first_start_without_github_reports_it(world: World) -> None:
     with pytest.raises(EditError) as err:
         update_project_item_status(state, "alpha", "alpha-one", "done")
     assert err.value.status_code == 503
+
+
+def test_old_suggestions_are_removed_from_the_servers_copy(world: World) -> None:
+    add_suggestion(world.state, "alpha", {"name": "Dark mode"})
+    day = datetime.date.today()
+    assert purge_expired_suggestions(world.state, day + datetime.timedelta(days=2)) == 0
+    assert purge_expired_suggestions(world.state, day + datetime.timedelta(days=3)) == 1
+    alpha = next(p for p in world.state.get_snapshot_dict()["projects"] if p["id"] == "alpha")
+    assert not alpha.get("suggestions")
+    assert world.state.sync_once()
+    assert world.in_step()

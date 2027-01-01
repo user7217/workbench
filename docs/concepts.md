@@ -22,7 +22,7 @@ Rover                         project (card)
 | **Component**, **subtopic** | Anything nested below: components in projects, subtopics in learning paths |
 | **Dependency** | "This needs that first" (`depends_on`), between two items of the same card |
 | **Child project** | A project of its own that sits under an item of another project |
-| **Inbox** | Suggested items of a project that nobody has agreed to yet. **Keep** adds one to the project; **Dismiss** drops it |
+| **Inbox** | Suggested items of a project that nobody has agreed to yet. **Keep** adds one to the project; **Dismiss** drops it. Left alone, a suggestion is removed after 2 days |
 
 ## Statuses
 
