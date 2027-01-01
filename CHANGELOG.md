@@ -8,7 +8,12 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ### Changed
 
-- **Inbox suggestions are removed after 2 days** unless they are kept, so they no longer pile up. The day one was added does not count. The first sync after the update also clears older ones.
+- **Inbox suggestions are removed after 2 days** unless they are kept, so they no longer pile up. The day one was added does not count. Older ones are cleared shortly after the server starts with this version.
+- **Background updates no longer send private details to the AI:** secrets, email addresses, private addresses and local paths in the message, the reply and the repository's changes are replaced with `[removed]` first.
+
+### Fixed
+
+- **A background update that fails is no longer lost.** It is kept and tried again after the next one that works, without moving items back.
 
 ## [0.10.0] - 2027-01-01
 

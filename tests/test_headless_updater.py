@@ -4,7 +4,9 @@ headless branch, and `workbench auto-update` end to end with a fake agent comman
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -649,3 +651,135 @@ def test_status_reports_failing_updates_only_when_the_server_knows_the_health_fi
     }
     unset = ServerState(remote_url="", state_dir=tmp_path)
     assert unset.get_status_dict()["updater_error"] is None
+
+
+# ---------------------------------------------------------------------------
+# Failed updates are tried again
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def jobs(demo: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Jobs:
+    import workbench.cli.agents as cli
+
+    monkeypatch.setattr(cli, "JOB_START_DELAY_SECONDS", 0)
+    return Jobs(demo, tmp_path, monkeypatch)
+
+
+class Jobs:
+    """Jobs for messages that mention an item; the pretend agent marks that item done."""
+
+    def __init__(self, demo: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.home, self.repo, self.data = demo["home"], demo["ws_repo"], demo["data"]
+        self.tmp = tmp_path
+        self.folder = updater.jobs_dir(self.home)
+        self.broken: set[str] = set()
+        self.prompts: list[str] = []
+        monkeypatch.setattr(updater, "run_agent", self.agent)
+
+    def agent(self, _command: str, prompt: str) -> str:
+        self.prompts.append(prompt)
+        message = prompt.split("User message:")[1]
+        if "all" in self.broken or any(word in message for word in self.broken):
+            raise updater.UpdaterError("login expired")
+        item = message.split("finish ")[1].split()[0]
+        return json.dumps({"summary": item, "changes": [{"item": item, "status": "done"}]})
+
+    def write(self, name: str, item: str) -> Path:
+        transcript = self.tmp / f"{name}.jsonl"
+        transcript.write_text(_user(f"finish {item} now") + _assistant("Done."), encoding="utf-8")
+        job = self.folder / f"{name}.json"
+        job.parent.mkdir(parents=True, exist_ok=True)
+        data = {"payload": {"transcript_path": str(transcript)}, "repo_top": str(self.repo)}
+        job.write_text(json.dumps(data), encoding="utf-8")
+        return job
+
+    def run(self, name: str, item: str) -> None:
+        res = runner.invoke(app, ["auto-update", "--job", str(self.write(name, item))])
+        assert res.exit_code == 0, res.output
+
+    def waiting(self) -> list[str]:
+        return sorted(p.stem for p in self.folder.iterdir())
+
+    def log(self) -> str:
+        return updater.log_path(self.home).read_text(encoding="utf-8")
+
+    def status(self, item: str) -> str:
+        found = _find(_remote_project(self.data, WS)["phases"], item)
+        assert found is not None
+        return found["status"]
+
+
+def test_failed_updates_are_recorded_after_the_next_one_that_works(jobs: Jobs) -> None:
+    (jobs.repo / "later.c").write_text("//", encoding="utf-8")
+    jobs.broken = {"all"}
+    jobs.run("1", "radio-tx")
+    jobs.run("2", "enclosure")
+    assert jobs.waiting() == ["1", "2"]
+    jobs.broken = set()
+    jobs.prompts.clear()
+    jobs.run("3", "sensor-board")
+    assert jobs.waiting() == []
+    assert jobs.status("radio-tx") == "done"
+    assert jobs.log().count("[late]") == 2
+    own, *late = jobs.prompts
+    assert choices.LATE_NOTE not in own and "later.c" in own
+    # The files changed after those messages, so they are not offered as their work
+    assert all(choices.LATE_NOTE in p and "later.c" not in p for p in late)
+    assert updater.read_health(updater.health_path(jobs.home)) is None
+
+
+def test_an_update_that_never_works_is_given_up_and_holds_up_no_other(jobs: Jobs) -> None:
+    jobs.broken = {"radio-tx"}
+    jobs.run("1", "radio-tx")
+    jobs.run("2", "sensor-board")
+    assert jobs.waiting() == ["1"]
+    # Work is still missing, although the newest update worked
+    assert updater.read_health(updater.health_path(jobs.home)) is not None
+    jobs.broken = {"all"}
+    jobs.run("3", "sensor-board")
+    jobs.broken = {"radio-tx"}
+    jobs.run("4", "sensor-board")  # the new one is tried before the one that failed twice
+    assert jobs.waiting() == ["1"]
+    jobs.run("5", "sensor-board")
+    assert jobs.waiting() == []
+    assert jobs.log().count("[given up]") == 1
+
+
+def test_jobs_left_by_a_shutdown_are_run_but_not_ones_still_waiting(jobs: Jobs) -> None:
+    left, fresh = jobs.write("left", "radio-tx"), jobs.write("fresh", "radio-tx")
+    hours_ago = time.time() - 2 * updater.ABANDONED_SECONDS
+    os.utime(left, (hours_ago, hours_ago))
+    jobs.run("1", "sensor-board")
+    assert jobs.waiting() == ["fresh"]
+    fresh.unlink()
+
+
+def test_a_failed_update_is_not_kept_for_ever(tmp_path: Path) -> None:
+    job = tmp_path / "1.json"
+    job.write_text("{}", encoding="utf-8")
+    assert updater.finish_job(job, {}, "failed: x", now=0)
+    kept = updater.read_job(job)
+    assert kept == {"retries": 0, "first_failed_at": 0}
+    assert not updater.finish_job(job, kept, "failed: x", now=updater.MAX_WAIT_SECONDS + 1)
+    assert not job.exists()
+
+
+def test_private_details_never_reach_the_prompt() -> None:
+    key = "sk-" + "a1B2" * 8
+    texts = [key, "me@mail.test", "/Users/someone/x.txt", "192.168.1.20", "hunter2"]
+    private = (
+        f"use {key} and mail me@mail.test about /Users/someone/x.txt on 192.168.1.20\n"
+        "password: hunter2"
+    )
+    # Long enough to be cut in the middle of the key
+    exchange = updater.Exchange(
+        user=private, reply="x" * 3184 + " " + key + " y" * 8000, previous_reply=private
+    )
+    picks = choices.choices_for(
+        to_plain_python(_doc()), "demo", (NewCommit("a" * 12, "mail me@mail.test"),)
+    )
+    prompt = choices.build_prompt(to_plain_python(_doc()), picks, exchange, private, None)
+    assert [t for t in texts if t in prompt] == []
+    assert key[:12] not in prompt and key[-12:] not in prompt
+    assert "use [removed] and mail [removed] about [removed] on [removed]" in prompt

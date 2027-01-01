@@ -125,6 +125,48 @@ def scan_text_value(text: str, field_path: str) -> list[PrivacyIssue]:
     return issues
 
 
+REMOVED = "[removed]"
+# A whole key: the scan only looks for its first line
+_KEY_BLOCK_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.DOTALL
+)
+
+
+def redact_text(text: str) -> str:
+    """The text with everything the scan would refuse replaced by "[removed]".
+
+    For text on its way to an AI: what is around a secret, email address, private address or local
+    path stays. A line in which something is still found afterwards is removed as a whole.
+    """
+    text = _KEY_BLOCK_RE.sub(REMOVED, text)
+    for _, regex in CUSTOM_PATTERNS:
+        text = regex.sub(_removed, text)
+    text = EMAIL_REGEX.sub(
+        lambda m: m[0] if m[1].lower() in ALLOWED_EMAIL_DOMAINS else REMOVED, text
+    )
+    with default_settings():
+        plugins = list(get_plugins())
+        return "\n".join(_redact_line(line, plugins) for line in text.split("\n"))
+
+
+def _removed(match: re.Match[str]) -> str:
+    """Some patterns include the character before the value; that one stays."""
+    first = match[0][0]
+    return (first if first in " \t\n\r\"'=(" else "") + REMOVED
+
+
+def _redact_line(line: str, plugins: list[Any]) -> str:
+    def found() -> list[Any]:
+        return [s for p in plugins for s in p.analyze_line("text", line, 1)]
+
+    for secret in found():
+        if secret.secret_value:
+            line = line.replace(secret.secret_value, REMOVED)
+    # "password: [removed]" still looks like a password to some plugins
+    left = [s for s in found() if REMOVED not in (s.secret_value or "")]
+    return REMOVED if left else line
+
+
 def scan_data_structure(data: Any, path_prefix: str = "") -> list[PrivacyIssue]:
     """Recursively scan all string fields in a dict/list data structure."""
     issues: list[PrivacyIssue] = []

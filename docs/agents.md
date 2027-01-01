@@ -65,7 +65,9 @@ Run the second one inside the project's repository. The log is `~/.workbench/log
 
 ### When updates fail
 
-The usual cause is an expired login of the AI's program. The coding agent then shows a message once a day, and a dashboard on the same machine shows a banner until an update succeeds. Log in again; the log has the exact reason. Messages whose update failed are not recorded later, so run `/workbench-review` to catch up.
+The usual cause is an expired login of the AI's program. The coding agent then shows a message once a day, and a dashboard on the same machine shows a banner until an update succeeds. Log in again; the log has the exact reason.
+
+A failed update is kept in `~/.workbench/jobs/` and tried again after the next one that works, with a note to the AI not to move items back. The log marks these with `[late]`. An update is given up (`[given up]`) after 3 more failures or when it fails again after 7 days; run `/workbench-review` to catch up then.
 
 ## Fill blank cards
 
@@ -91,7 +93,7 @@ With `fill_new_cards = true`, the daily scan on the Mac fills active blank cards
 | `workbench fill` | The README, up to two planning files, file names, commit subjects, and TODO comments of a local repository |
 | Privacy review (off by default) | The changed text of a `workbench push` |
 
-Source code is not read, apart from those TODO comments. For `fill`, lines with a secret, email address, private address or local path are dropped first. Repositories in `ai_exclude` are never sent. [Security](../SECURITY.md) has the full picture.
+Source code is not read, apart from those TODO comments. Secrets, email addresses, private addresses and local paths are taken out first: background updates replace them with `[removed]`, and `fill` drops the whole line. This goes by patterns, so it cannot catch everything. Repositories in `ai_exclude` are never sent. [Security](../SECURITY.md) has the full picture.
 
 ## Installed files
 
