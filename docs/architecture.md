@@ -125,14 +125,14 @@ With `WORKBENCH_LOCAL_SAVES=1` (the default in `docker-compose.yml`), the server
 | Changed here and on GitHub | Result |
 | :--- | :--- |
 | Different items, or different fields of one item | Both are kept |
-| The same field | The version here stays; the page offers the other one |
+| The same field, of an item or of one link or repo entry | The version here stays; the page offers the other one |
 | An item deleted on one side, changed on the other | It is kept, and the page says so |
 | A card deleted on one side, changed on the other | It stays in the bin, with the changes in it |
 | Together they would not be valid | The card stays as it is here; the page offers the other one as a whole |
 
 These are the clashes in `/api/status`, kept in `clashes.json` in the state folder until they are settled. If the version on GitHub is itself invalid, it is not taken over: saves go on, and are sent once GitHub is fixed.
 
-Turning local saves off again sends what is left at the next start.
+Turning local saves off again sends what is left at the next start. If that fails, local saves stay on until the start after, so that no save disappears from the page.
 
 ## The graph
 

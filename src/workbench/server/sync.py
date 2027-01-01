@@ -20,9 +20,9 @@ import re
 import secrets
 import threading
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from workbench import bin as wbbin
 from workbench.agents.updater import read_health
@@ -38,7 +38,7 @@ from workbench.gitops import (
     remove_worktree,
     run_git,
 )
-from workbench.merge import Clash
+from workbench.merge import Clash, ClashKind
 from workbench.models import Today
 from workbench.progress import build_progress, read_history
 from workbench.server.combine import CombineError, combine
@@ -440,7 +440,8 @@ class ServerState:
             data = json.loads(self.clashes_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
-        return [c for c in data if isinstance(c, dict)] if isinstance(data, list) else []
+        entries = data if isinstance(data, list) else []
+        return [c for c in entries if _is_clash(c)]
 
     def _add_clashes(self, clashes: list[Clash], now_iso: str) -> None:
         if not clashes:
@@ -478,6 +479,23 @@ class ServerState:
         # days_left counts down between syncs, so it is worked out on every read
         snapshot["bin"] = _bin_with_days_left(snapshot.get("bin") or [], wbbin.utc_now())
         return snapshot
+
+
+_CLASH_KEYS = {"id", *(f.name for f in fields(Clash))}
+_PLACE_KEYS = {"parent", "key"}
+
+
+def _is_clash(entry: Any) -> bool:
+    """Whether an entry of clashes.json can be used; anything else in there is ignored."""
+    if not isinstance(entry, dict) or not entry.keys() >= _CLASH_KEYS:
+        return False
+    texts = _CLASH_KEYS - {"item", "here", "there"}
+    if not all(isinstance(entry[k], str) for k in texts):
+        return False
+    if entry["kind"] not in get_args(ClashKind) or not isinstance(entry["item"], str | None):
+        return False
+    there = entry["there"]
+    return entry["field"] != "place" or (isinstance(there, dict) and there.keys() >= _PLACE_KEYS)
 
 
 def _now_iso() -> str:

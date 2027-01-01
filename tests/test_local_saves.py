@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -24,6 +25,7 @@ from workbench.gitops import (
     push_head_to_branch,
     run_git,
 )
+from workbench.merge import Clash
 from workbench.server.app import create_app
 from workbench.server.sync import ServerState
 from workbench.server.writes import (
@@ -36,6 +38,7 @@ from workbench.server.writes import (
     update_project_item_fields,
     update_project_item_status,
 )
+from workbench.server.writes._transaction import _run_transaction
 from workbench.server.writes.structure import restore_item
 from workbench.yamlio import dump_yaml_roundtrip, load_yaml_roundtrip
 
@@ -88,10 +91,14 @@ class World:
 
     def push(self, edit: Callable[[Path], None], message: str = "update(alpha): x") -> None:
         """An edit made on the other computer, on top of what GitHub has."""
-        run_git(["pull", "--ff-only", "origin", "main"], cwd=self.laptop)
-        edit(self.laptop)
-        commit_all(self.laptop, message)
-        assert push_head_to_branch(self.laptop)
+        for _attempt in range(10):
+            run_git(["fetch", "origin", "main"], cwd=self.laptop)
+            run_git(["reset", "--hard", "origin/main"], cwd=self.laptop)
+            edit(self.laptop)
+            commit_all(self.laptop, message)
+            if push_head_to_branch(self.laptop):
+                return
+        raise AssertionError("the server kept pushing first")
 
     def push_item(self, card: str, item: str, **values: Any) -> None:
         def edit(root: Path) -> None:
@@ -245,6 +252,35 @@ def test_keeping_the_version_here_saves_nothing(world: World) -> None:
     settle_clash(world.state, clash["id"], {"use": "here"})
     assert world.state.last_good_commit == before
     assert world.state.read_clashes() == []
+
+
+@pytest.mark.parametrize("use", ["here", "there"])
+def test_two_names_for_one_link_can_be_settled(world: World, use: str) -> None:
+    def label(text: str) -> Callable[[Path], None]:
+        def edit(root: Path) -> None:
+            path = root / "projects/alpha/project.yaml"
+            doc = load_yaml_roundtrip(path)
+            doc["links"] = [{"label": text, "url": "https://example.com/a"}]
+            dump_yaml_roundtrip(doc, path)
+
+        return edit
+
+    world.push(label("Docs"))
+    assert world.state.sync_once()
+    world.push(label("Manual"))
+    link = {"label": "Guide", "url": "https://example.com/a"}
+
+    def save(root: Path) -> str:
+        label("Guide")(root)
+        return "edit(alpha): rename the link"
+
+    _run_transaction(world.state, "test", save)
+    assert world.state.sync_once()
+    [clash] = world.state.read_clashes()
+    settle_clash(world.state, clash["id"], {"use": use})
+    assert world.state.read_clashes() == []
+    [alpha] = [p for p in world.state.get_snapshot_dict()["projects"] if p["id"] == "alpha"]
+    assert alpha["links"] == [{**link, "label": "Guide" if use == "here" else "Manual"}]
 
 
 def test_two_places_for_one_item_can_be_settled(world: World) -> None:
@@ -407,6 +443,49 @@ def test_turning_local_saves_off_sends_what_is_left(world: World) -> None:
         assert client.get("/api/status").json()["backup"] is None
 
 
+def test_turning_local_saves_off_without_github_loses_nothing(world: World) -> None:
+    # Both sides have new commits, so GitHub's version alone would lack the save made here
+    world.push_item("beta", "beta-one", status="done")
+    update_project_item_status(world.state, "alpha", "alpha-one", "done")
+    world.offline()
+    world.state = ServerState(str(world.remote), world.tmp / "state")
+    with TestClient(create_app(state=world.state, poll_seconds=0)) as client:
+        assert client.get("/api/status").json()["backup"]["pending"] == 1
+        assert world.item("alpha", "alpha-one")["status"] == "done"
+        world.online()
+        assert _until(world.in_step)
+    assert world.item("beta", "beta-one")["status"] == "done"
+    # Everything is sent, so the next start is without local saves
+    state = ServerState(str(world.remote), world.tmp / "state")
+    with TestClient(create_app(state=state, enable_background_loop=False)) as client:
+        assert client.get("/api/status").json()["backup"] is None
+
+
+def test_saves_and_fetches_at_the_same_time_do_not_disturb_each_other(world: World) -> None:
+    stop = threading.Event()
+    failed: list[str | None] = []
+
+    def exchange() -> None:
+        while not stop.is_set():
+            if not world.state.sync_once():
+                failed.append(world.state.backup.error)
+
+    thread = threading.Thread(target=exchange)
+    thread.start()
+    try:
+        for i in range(12):
+            update_project_item_fields(world.state, "alpha", "alpha-one", {"notes": f"note {i}"})
+            if i % 4 == 0:
+                world.push_item("beta", "beta-one", notes=f"laptop {i}")
+    finally:
+        stop.set()
+        thread.join()
+    assert failed == []
+    assert world.state.sync_once() and world.in_step()
+    assert world.item("alpha", "alpha-one")["notes"] == "note 11"
+    assert world.item("beta", "beta-one")["notes"] == "laptop 8"
+
+
 def test_the_setting_turns_it_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_STATE_DIR", str(tmp_path / "s"))
     monkeypatch.setenv("WORKBENCH_LOCAL_SAVES", "1")
@@ -420,6 +499,16 @@ def test_a_lost_clash_file_is_not_an_error(world: World) -> None:
     assert world.state.read_clashes() == []
     world.state.clashes_path.write_text(json.dumps({"no": "list"}))
     assert world.state.read_clashes() == []
+
+
+def test_a_damaged_clash_does_not_stop_sending(world: World) -> None:
+    good = Clash("value", "projects/alpha/project.yaml", None, "name", "a", "b").to_dict()
+    wrong = [{"id": []}, {"item": 3}, {"kind": "x"}, {"path": None}, {"field": "place"}]
+    damaged = [{}, {"id": "x"}, 3, *({**good, **w} for w in wrong)]
+    world.state.clashes_path.write_text(json.dumps(damaged))
+    clash = _clash(world)
+    assert [c["id"] for c in world.state.read_clashes()] == [clash["id"]]
+    assert world.in_step()
 
 
 def test_the_first_start_without_github_reports_it(world: World) -> None:

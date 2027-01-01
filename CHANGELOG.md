@@ -6,6 +6,8 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
 ### Added
 
 - **Saves on the server are immediate:** the Docker server saves to its own copy of the data and sends it to GitHub in the background, so a save takes under a second and works while GitHub is down. The page says so when changes are not backed up yet. `WORKBENCH_LOCAL_SAVES=0` turns it off; the desktop app and `workbench serve` work as before.
@@ -198,7 +200,8 @@ The first release. Everything below is new.
 - **Security:** write endpoints require `X-Workbench: 1` and JSON; a server listening on localhost rejects other `Host` names, blocking DNS rebinding.
 - **Releases:** one version number for the Python package, web UI and desktop app (`scripts/version.py`), this changelog, and a release workflow that builds the `.dmg`, the wheel and sdist, and the Docker image for each `v*` tag.
 
-[Unreleased]: https://github.com/user7217/workbench/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/user7217/workbench/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/user7217/workbench/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/user7217/workbench/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/user7217/workbench/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/user7217/workbench/compare/v0.7.0...v0.8.0
