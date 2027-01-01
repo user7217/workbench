@@ -6,6 +6,8 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
 ### Changed
 
 - **Inbox suggestions are removed after 2 days** unless they are kept, so they no longer pile up. The day one was added does not count. Older ones are cleared shortly after the server starts with this version.
@@ -13,7 +15,7 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ### Fixed
 
-- **A background update that fails is no longer lost.** It is kept and tried again after the next one that works, without moving items back.
+- **A background update that fails is no longer lost.** It is kept and tried again after the next one that works; the AI is told not to move items back.
 
 ## [0.10.0] - 2027-01-01
 
@@ -209,7 +211,8 @@ The first release. Everything below is new.
 - **Security:** write endpoints require `X-Workbench: 1` and JSON; a server listening on localhost rejects other `Host` names, blocking DNS rebinding.
 - **Releases:** one version number for the Python package, web UI and desktop app (`scripts/version.py`), this changelog, and a release workflow that builds the `.dmg`, the wheel and sdist, and the Docker image for each `v*` tag.
 
-[Unreleased]: https://github.com/user7217/workbench/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/user7217/workbench/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/user7217/workbench/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/user7217/workbench/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/user7217/workbench/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/user7217/workbench/compare/v0.8.0...v0.9.0
