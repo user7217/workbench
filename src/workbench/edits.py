@@ -8,6 +8,7 @@ or the target item does not exist. `status_code` classifies the failure (400 bad
 
 from __future__ import annotations
 
+import datetime
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -661,6 +662,31 @@ def keep_suggestion(doc: Any, project_id: str, suggestion_id: str) -> tuple[str,
     )
     _remove_suggestion(doc, seq, index)
     return new_id, label
+
+
+# Suggestions nobody kept or dismissed are removed after this many full days
+SUGGESTION_DAYS = 2
+
+
+def suggestion_expired(suggestion: Any, today: datetime.date) -> bool:
+    """Whether a suggestion has waited too long. `added` is a day without a time, so the day it was
+    added does not count: one from Monday goes on Thursday."""
+    try:
+        added = datetime.date.fromisoformat(str(suggestion.get("added")))
+    except (AttributeError, ValueError):
+        return False
+    return (today - added).days > SUGGESTION_DAYS
+
+
+def remove_expired_suggestions(doc: Any, today: datetime.date) -> int:
+    """Drop the suggestions that waited too long; returns how many."""
+    seq = doc.get("suggestions")
+    if not isinstance(seq, list):
+        return 0
+    old = [i for i, node in enumerate(seq) if suggestion_expired(node, today)]
+    for index in reversed(old):
+        _remove_suggestion(doc, seq, index)
+    return len(old)
 
 
 def dismiss_suggestion(doc: Any, project_id: str, suggestion_id: str) -> None:

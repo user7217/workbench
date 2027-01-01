@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime
+
 import pytest
 
 from workbench import edits
@@ -88,3 +90,13 @@ def test_dismissing_suggestions_never_trips_the_semantic_guard() -> None:
     new.pop("suggestions")
     res = check_semantic_diff(old, new)
     assert res.ok, res.errors
+
+
+def test_suggestions_expire_after_two_full_days() -> None:
+    doc = _doc()
+    assert edits.remove_expired_suggestions(doc, datetime.date(2026, 10, 22)) == 0
+    assert edits.remove_expired_suggestions(doc, datetime.date(2026, 10, 23)) == 1
+    assert [s["id"] for s in doc["suggestions"]] == ["gone", "benchmarks"]
+    assert edits.remove_expired_suggestions(doc, datetime.date(2026, 11, 1)) == 2
+    assert "suggestions" not in doc
+    assert edits.remove_expired_suggestions(doc, datetime.date(2026, 11, 1)) == 0

@@ -6,6 +6,10 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+### Changed
+
+- **Inbox suggestions are removed after 2 days** unless they are kept, so they no longer pile up. The day one was added does not count. The first sync after the update also clears older ones.
+
 ## [0.10.0] - 2027-01-01
 
 ### Added

@@ -20,7 +20,7 @@ Kinds (who writes them):
     delete   workbench delete / dashboard delete: a project or learning path moved to the bin
     restore  workbench restore / dashboard restore: moved back out of the bin
     purge    bin entries permanently deleted (expired ones by any CLI write and the server,
-             or by hand with `workbench bin empty` / the dashboard)
+             or by hand with `workbench bin empty` / the dashboard); also old inbox suggestions
 """
 
 from __future__ import annotations

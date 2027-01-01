@@ -37,6 +37,7 @@ Every write, wherever it starts, goes through the same edits and checks. Every r
   - A `Project` can set `parent: SlugId` and `under: SlugId` (validated together) to attach itself underneath a specific phase, topic, or component of another project.
 - **Suggestions Inbox (`suggestions: list[Suggestion]`):**
   - Holds candidate items (`id`, `name`, `summary`, `under`, `added`) proposed by agents or the headless updater. Accepting a suggestion moves it into the project tree as a `not_started` item; dismissing removes it.
+  - The server's sync loop removes suggestions older than 2 full days in one `purge` commit (`purge_expired_suggestions`). `added` has no time, so the day it was added does not count.
 - **Graph Integrity (`Project.validate_internal_graph`):**
   - Enforces that every phase, topic, and nested component ID is unique across the entire project, every `depends_on` slug references an existing component in the same project (no self-dependencies), and the dependency graph is acyclic (reporting the exact cycle path `a -> b -> c -> a` via DFS).
 

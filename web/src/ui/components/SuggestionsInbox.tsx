@@ -33,7 +33,12 @@ export function SuggestionsInbox({ project }: { project: Project }) {
 
   return (
     <div className="related-refs-block suggestions-inbox" data-testid="suggestions-inbox">
-      <span className="related-refs-label">Inbox · {suggestions.length}</span>
+      <span
+        className="related-refs-label"
+        title="Suggestions are removed after 2 days unless you keep them"
+      >
+        Inbox · {suggestions.length}
+      </span>
       {suggestions.map((s) => {
         const busy = wb.isPending(pendingKeys.suggestion(project.id, s.id));
         const where = placementLabel(project, s);

@@ -55,6 +55,7 @@ from workbench.server.writes.suggestions import (
     add_suggestion,
     dismiss_suggestion,
     keep_suggestion,
+    purge_expired_suggestions,
 )
 from workbench.server.writes.today import set_today, set_today_enabled
 
@@ -79,6 +80,7 @@ __all__ = [
     "move_project_item",
     "purge_bin_entry",
     "purge_expired_bin",
+    "purge_expired_suggestions",
     "restore_bin_entry",
     "restore_card",
     "restore_item",
