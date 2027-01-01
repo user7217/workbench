@@ -35,9 +35,9 @@ CardKind = Literal["project", "learning"]
 ClashKind = Literal["value", "kept"]
 
 # Fields that are not a decision of the owner: the version here stays without a clash
-_QUIET_FIELDS = frozenset({"schema_version", "origin", "day"})
+_QUIET_FIELDS = frozenset({"schema_version", "origin", "day", "added"})
 # What makes two entries of a list the same entry; other lists are compared whole
-_ENTRY_KEYS: dict[str, tuple[str, ...]] = {
+ENTRY_KEYS: dict[str, tuple[str, ...]] = {
     "suggestions": ("id",),
     "repos": ("root_commit",),
     "links": ("url",),
@@ -56,7 +56,8 @@ class Clash:
     path: str
     item: str | None
     # The field; "place" for where an item sits, "parent" for a project's parent, "file" for a
-    # file that could not be combined, "" when kind is "kept"
+    # file that could not be combined, "" when kind is "kept". For one entry of a list, such as a
+    # link, the field is the list, and `here` and `there` are the two versions of that entry
     field: str
     here: Any
     there: Any
@@ -119,30 +120,33 @@ def _own_fields(node: Any) -> dict[str, Any]:
 
 def _entry_key(field: str, entry: Any) -> str:
     plain = to_plain_python(entry)
-    keys = _ENTRY_KEYS.get(field)
+    keys = ENTRY_KEYS.get(field)
     if keys and isinstance(plain, dict):
         plain = [plain.get(k) for k in keys]
     return json.dumps(plain, sort_keys=True, default=str)
 
 
-def _merge_list(field: str, base: Any, here: Any, there: Any) -> CommentedSeq:
-    """Entries added on either side, without those removed on either side."""
-    was = {_entry_key(field, e): _plain(e) for e in base or []}
-    theirs = {_entry_key(field, e): e for e in there or []}
-    out = CommentedSeq()
-    mine = set()
-    for entry in here or []:
+def _by_entry_key(field: str, entries: Any) -> list[tuple[tuple[str, int], Any]]:
+    """Entries with their key; the number tells apart entries with the same key, such as two links
+    to one address."""
+    seen: dict[str, int] = {}
+    out = []
+    for entry in entries or []:
         key = _entry_key(field, entry)
-        mine.add(key)
-        untouched = key in was and _plain(entry) == was[key]
-        if untouched and key not in theirs:
-            continue
-        out.append(copy.deepcopy(theirs[key]) if untouched else entry)
-    for key, entry in theirs.items():
-        # In `was` but not here: removed here. It only comes back if it was changed there
-        if key not in mine and (key not in was or _plain(entry) != was[key]):
-            out.append(copy.deepcopy(entry))
+        seen[key] = seen.get(key, 0) + 1
+        out.append(((key, seen[key]), entry))
     return out
+
+
+def replace_entry(entries: Any, field: str, old: Any, new: Any) -> bool:
+    """Put `new` in the place of the entry it is another version of (picking the other version)."""
+    key = _entry_key(field, new)
+    same = [i for i, e in enumerate(entries or []) if _entry_key(field, e) == key]
+    if not same:
+        return False
+    exact = [i for i in same if _plain(entries[i]) == _plain(old)]
+    entries[(exact or same)[0]] = new
+    return True
 
 
 class _CardMerge:
@@ -184,9 +188,57 @@ class _CardMerge:
             if _plain(mine) == _plain(was):
                 self._put(here, field, copy.deepcopy(other), order)
             elif isinstance(mine, list) or isinstance(other, list):
-                self._put(here, field, _merge_list(field, was, mine, other), order)
+                self._put(here, field, self._merge_list(here, item, field, was, other), order)
             elif field not in _QUIET_FIELDS:
                 self.clash(here, item, field, mine, other)
+
+    def _merge_list(
+        self, node: Any, item: str | None, field: str, base: Any, there: Any
+    ) -> CommentedSeq:
+        """Entries added on either side, without those removed on either side."""
+        was = dict(_by_entry_key(field, base))
+        theirs = dict(_by_entry_key(field, there))
+        out = CommentedSeq()
+        mine = set()
+        for key, entry in _by_entry_key(field, node.get(field)):
+            mine.add(key)
+            untouched = key in was and _plain(entry) == _plain(was[key])
+            if untouched and key not in theirs:
+                continue
+            if untouched:
+                entry = copy.deepcopy(theirs[key])
+            elif key in theirs:
+                self._merge_entry(node, item, field, was.get(key), entry, theirs[key])
+            out.append(entry)
+        for key, entry in theirs.items():
+            # In `was` but not here: removed here. It only comes back if it was changed there
+            if key not in mine and (key not in was or _plain(entry) != _plain(was[key])):
+                out.append(copy.deepcopy(entry))
+        return out
+
+    def _merge_entry(
+        self, node: Any, item: str | None, field: str, base: Any, here: Any, there: Any
+    ) -> None:
+        """One entry changed on both sides: its fields are combined like those of an item."""
+        if not (hasattr(here, "get") and hasattr(there, "get")):
+            return
+        base = base if hasattr(base, "get") else {}
+        taken = {}
+        for name in dict.fromkeys([*there, *base]):
+            was, mine, other = base.get(name), here.get(name), there.get(name)
+            if _plain(other) in (_plain(was), _plain(mine)):
+                continue
+            if _plain(mine) == _plain(was):
+                if other is None:
+                    here.pop(name, None)
+                else:
+                    here[name] = copy.deepcopy(other)
+            elif name not in _QUIET_FIELDS:
+                taken[name] = to_plain_python(other)
+        if taken:
+            merged = to_plain_python(here)
+            picked = {k: v for k, v in {**merged, **taken}.items() if v is not None}
+            self.clash(node, item, field, merged, picked)
 
     @staticmethod
     def _put(node: Any, field: str, value: Any, order: list[str]) -> None:

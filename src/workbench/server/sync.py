@@ -20,7 +20,7 @@ import re
 import secrets
 import threading
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -440,7 +440,8 @@ class ServerState:
             data = json.loads(self.clashes_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
-        return [c for c in data if isinstance(c, dict)] if isinstance(data, list) else []
+        entries = data if isinstance(data, list) else []
+        return [c for c in entries if isinstance(c, dict) and c.keys() >= _CLASH_KEYS]
 
     def _add_clashes(self, clashes: list[Clash], now_iso: str) -> None:
         if not clashes:
@@ -478,6 +479,10 @@ class ServerState:
         # days_left counts down between syncs, so it is worked out on every read
         snapshot["bin"] = _bin_with_days_left(snapshot.get("bin") or [], wbbin.utc_now())
         return snapshot
+
+
+# What an entry of clashes.json has to have; anything else in there is ignored
+_CLASH_KEYS = {"id", *(f.name for f in fields(Clash))}
 
 
 def _now_iso() -> str:

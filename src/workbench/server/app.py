@@ -194,6 +194,12 @@ def create_app(
     async def lifespan(app_instance: FastAPI):
         # On startup, load snapshot.json if present, then sync immediately
         state.load_snapshot_from_disk()
+        if state.remote_url and not state.local_saves and state.has_unsent_saves():
+            logger.warning("Sending saves made before local saves were turned off")
+            if not await asyncio.to_thread(state.exchange):
+                # GitHub's version lacks those saves, so showing it would seem to lose them
+                logger.error("Local saves stay on until the next start: %s", state.backup.error)
+                state.local_saves = True
         run_loop = enable_background_loop and (interval > 0 or state.local_saves)
         stop_event = asyncio.Event()
         # Set when there is something to send to GitHub now, or when stopping
@@ -203,10 +209,6 @@ def create_app(
                 # The server has its own copy, so it need not wait for GitHub to start
                 wake.set()
             else:
-                if not state.local_saves and state.has_unsent_saves():
-                    logger.warning("Sending saves made before local saves were turned off")
-                    if not await asyncio.to_thread(state.exchange):
-                        logger.error("Could not send them: %s", state.backup.error)
                 await asyncio.to_thread(state.sync_once)
 
         bg_task: asyncio.Task | None = None

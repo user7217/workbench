@@ -315,9 +315,10 @@ export function todayBody(day: string, entries: TodayEntry[]) {
 /** The API surface the store uses; tests and alternative backends can pass their own. */
 export interface WorkbenchApi {
   fetchAll: typeof fetchAll;
-  fetchStatus: typeof fetchStatus;
+  /** Without it, an open page only loads new data on `sync()`. */
+  fetchStatus?: typeof fetchStatus;
   triggerSync: typeof triggerSync;
   postJson: typeof postJson;
 }
 
-export const defaultApi: WorkbenchApi = { fetchAll, fetchStatus, triggerSync, postJson };
+export const defaultApi: Required<WorkbenchApi> = { fetchAll, fetchStatus, triggerSync, postJson };

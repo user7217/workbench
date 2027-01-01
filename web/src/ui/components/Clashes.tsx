@@ -10,6 +10,9 @@ const LABELS: Record<string, string> = {
   parent: "its parent project",
   file: "the whole card",
   depends_on: "what it needs",
+  links: "a link",
+  references: "a reference",
+  repos: "a repository",
 };
 
 const TEXT_LIMIT = 160;
@@ -20,6 +23,20 @@ function asText(value: unknown): string | null {
   if (typeof value === "object") return null;
   const text = String(value).replace(/_/g, " ");
   return text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}…` : text;
+}
+
+/** Two versions of one entry of a list, such as a link: only the fields that differ. */
+function asTexts(here: unknown, there: unknown): [string | null, string | null] {
+  const isEntry = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isEntry(here) || !isEntry(there) || "parent" in here || "parent" in there) {
+    return [asText(here), asText(there)];
+  }
+  const names = [...new Set([...Object.keys(here), ...Object.keys(there)])];
+  const differ = names.filter((n) => JSON.stringify(here[n]) !== JSON.stringify(there[n]));
+  const text = (entry: Record<string, unknown>) =>
+    differ.map((n) => asText(entry[n]) ?? "…").join(", ");
+  return [text(here), text(there)];
 }
 
 function describe(clash: Clash): string {
@@ -39,8 +56,7 @@ function describe(clash: Clash): string {
 function ClashRow({ clash }: { clash: Clash }) {
   const wb = useWorkbench();
   const busy = Boolean(wb.pending[`clash:${clash.id}`]);
-  const here = asText(clash.here);
-  const there = asText(clash.there);
+  const [here, there] = asTexts(clash.here, clash.there);
   const showValues =
     clash.kind === "value" && clash.field !== "file" && here !== null && there !== null;
   const settle = (use: "here" | "there") => void wb.settleClash(clash.id, use);

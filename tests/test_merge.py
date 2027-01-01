@@ -275,6 +275,53 @@ def test_a_learning_path_is_combined_the_same_way() -> None:
     assert here["topics"][0]["status"] == "done"
 
 
+SHA = "a" * 40
+
+
+def _with_entries() -> Sides:
+    return Sides(
+        CARD.replace(
+            "repos: []\nlinks: []",
+            f"repos:\n  - root_commit: {SHA}\n    name: one\n    github: me/one\n"
+            "links:\n  - label: Docs\n    url: https://example.com/a",
+        )
+    )
+
+
+def test_different_fields_of_one_entry_are_both_kept() -> None:
+    s = _with_entries()
+    s.here["repos"][0]["name"] = "uno"
+    s.there["repos"][0]["github"] = "me/two"
+    assert s.merge() == []
+    assert s.card["repos"] == [{"root_commit": SHA, "name": "uno", "github": "me/two"}]
+
+
+def test_the_same_field_of_one_entry_is_a_clash() -> None:
+    s = _with_entries()
+    s.here["links"][0]["label"] = "Guide"
+    s.there["links"][0]["label"] = "Manual"
+    [clash] = s.merge()
+    assert (clash.kind, clash.item, clash.field) == ("value", None, "links")
+    assert (clash.here["label"], clash.there["label"]) == ("Guide", "Manual")
+    assert s.card["links"] == [{"label": "Guide", "url": "https://example.com/a"}]
+
+
+def test_a_link_renamed_here_and_pointed_elsewhere_there_loses_neither() -> None:
+    s = _with_entries()
+    s.here["links"][0]["label"] = "Guide"
+    s.there["links"][0]["url"] = "https://example.com/b"
+    assert s.merge() == []
+    assert [(x["label"], x["url"][-1]) for x in s.card["links"]] == [("Guide", "a"), ("Docs", "b")]
+
+
+def test_two_links_to_one_address_are_two_links() -> None:
+    s = _with_entries()
+    s.here["links"][0]["label"] = "Guide"
+    s.there["links"].append({"label": "Second", "url": "https://example.com/a"})
+    assert s.merge() == []
+    assert [x["label"] for x in s.card["links"]] == ["Guide", "Second"]
+
+
 # -- random edits ---------------------------------------------------------------------------------
 
 

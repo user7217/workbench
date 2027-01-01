@@ -4,7 +4,7 @@ The server has two APIs: the dashboard's own, and a [restricted one](#agent-api)
 
 ## Dashboard API
 
-Every `POST` endpoint requires `Content-Type: application/json` and the custom header `X-Workbench: 1` (CSRF protection); requests without them get `415` or `403`. Bodies are JSON objects, and unknown keys are rejected with `400`. Every write except `/api/sync` validates the change, commits it to `workbench-data` (an `edit(...)` commit; the bin writes commit `delete(...)`, `restore(...)` and `purge(...)`), pushes it (with [local saves](architecture.md#local-saves), afterwards in the background), and answers `{"ok": true, "snapshot": ..., "status": ...}` with the fresh snapshot. Errors use `400` (bad input), `404` (unknown project or item), `409` (push conflict after retries, or the target is gone) or `422` (the change would fail validation).
+Every `POST` endpoint requires `Content-Type: application/json` and the custom header `X-Workbench: 1` (CSRF protection); requests without them get `415` or `403`. Bodies are JSON objects, and unknown keys are rejected with `400`. Every write except `/api/sync`, and `/api/clashes/{id}` with `here`, validates the change, commits it to `workbench-data` (an `edit(...)` commit; the bin writes commit `delete(...)`, `restore(...)` and `purge(...)`), pushes it (with [local saves](architecture.md#local-saves), afterwards in the background), and answers `{"ok": true, "snapshot": ..., "status": ...}` with the fresh snapshot. Errors use `400` (bad input), `404` (unknown project or item), `409` (push conflict after retries, or the target is gone) or `422` (the change would fail validation).
 
 ### Reading and syncing
 

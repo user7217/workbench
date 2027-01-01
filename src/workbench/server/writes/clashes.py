@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from workbench import edits
-from workbench.merge import CardKind, place_item
+from workbench.merge import ENTRY_KEYS, CardKind, place_item, replace_entry
 from workbench.models import Component, LearningPath, Phase, Project, Subtopic, Topic
 from workbench.server.sync import ServerState
 from workbench.server.writes._transaction import (
@@ -68,6 +68,9 @@ def _use_other(wt: Path, clash: dict[str, Any]) -> str:
 
     if field == "place":
         place_item(kind, doc, item, value["parent"], value["key"])
+    elif field in ENTRY_KEYS and isinstance(value, dict):
+        if not replace_entry(node.get(field), field, clash["here"], value):
+            raise WriteError("This entry is not there any more", status_code=409)
     else:
         values = {"parent": None, "under": None, **(value or {})} if field == "parent" else None
         for key, new in (values or {field: value}).items():

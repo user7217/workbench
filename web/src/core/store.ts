@@ -1453,7 +1453,7 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
   /** Cheap: the snapshot is only loaded when the server has another one. */
   const poll = async () => {
     if (typeof document !== "undefined" && document.hidden) return;
-    const status = await api.fetchStatus();
+    const status = await api.fetchStatus?.();
     if (!status) return;
     if (JSON.stringify(status) !== JSON.stringify(state.syncStatus)) {
       setState((s) => ({ ...s, syncStatus: status }));
